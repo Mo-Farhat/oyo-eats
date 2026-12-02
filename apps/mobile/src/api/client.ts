@@ -20,6 +20,11 @@ export interface ApiClientDeps {
   onTokens(tokens: TokensResponse): Promise<void>;
   /** Called when the refresh token is rejected: the session is over. */
   onSessionEnded(): Promise<void>;
+  /**
+   * SEC-13: a privileged action needs the password again. Resolves true once the person has
+   * re-authenticated (the request is then sent again), false if they cancelled.
+   */
+  onReauthRequired?(): Promise<boolean>;
   fetch?: typeof fetch;
 }
 
@@ -81,6 +86,14 @@ export function createApiClient(deps: ApiClientDeps) {
     let res = await send(method, path, opts, auth ? deps.getTokens()?.accessToken : undefined);
     if (auth && res.status === 401 && (await refresh())) {
       res = await send(method, path, opts, deps.getTokens()?.accessToken);
+    }
+    if (auth && res.status === 403 && deps.onReauthRequired) {
+      const peek = (await res
+        .clone()
+        .json()
+        .catch(() => null)) as { error?: string } | null;
+      if (peek?.error === 'reauth_required' && (await deps.onReauthRequired()))
+        res = await send(method, path, opts, deps.getTokens()?.accessToken);
     }
     if (res.status === 204) return undefined as T;
     // Exports (CSV) come back as text.

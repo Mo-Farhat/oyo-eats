@@ -7,6 +7,7 @@ import { adminApi, dispatchApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { ADMIN_ACCOUNTS, ADMIN_RIDERS, adminRiderKey } from '@/admin/queries';
 import { initials, riderChip, seenAgo } from '@/admin/riderStatus';
+import { RiderAdjustments } from '@/admin/RiderAdjustments';
 import { TemporaryPassword } from '@/admin/TemporaryPassword';
 import { useSession } from '@/auth/session';
 import { call, localPhone } from '@/call';
@@ -214,6 +215,8 @@ export default function RiderDetail() {
               })}
             </Card>
           ) : null}
+
+          <RiderAdjustments rider={r} owner={!!role && can(role, 'settlements.manage')} />
 
           {r.lowRatings.map((l, i) => (
             <Alert

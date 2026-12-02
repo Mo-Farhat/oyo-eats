@@ -2,6 +2,8 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Req, UseGuards } from '@
 import { RateLimitGuard } from './rate-limit.guard.js';
 import {
   changePasswordSchema,
+  reauthSchema,
+  type ReauthInput,
   confirmTotpSchema,
   refreshSchema,
   requestOtpSchema,
@@ -17,7 +19,7 @@ import {
 import type { Request } from 'express';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { AuthService, type AuthContext, type RequestMeta } from './auth.service.js';
-import { AllowLimited, CurrentAuth, Public } from './decorators.js';
+import { AllowLimited, CurrentAuth, Public, SignedIn } from './decorators.js';
 
 function meta(request: Request, deviceId?: string): RequestMeta {
   const header = request.headers['x-device-id'];
@@ -58,6 +60,18 @@ export class AuthController {
   @HttpCode(200)
   refresh(@Body(new ZodPipe(refreshSchema)) body: RefreshInput, @Req() req: Request) {
     return this.auth.refresh(body.refreshToken, meta(req));
+  }
+
+  /** SEC-13: password (and authenticator code) again, before a privileged action. */
+  @SignedIn()
+  @Post('reauth')
+  @HttpCode(200)
+  reauth(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodPipe(reauthSchema)) body: ReauthInput,
+    @Req() req: Request,
+  ) {
+    return this.auth.reauthenticate(auth, body, meta(req, auth.deviceId ?? undefined));
   }
 
   @AllowLimited()

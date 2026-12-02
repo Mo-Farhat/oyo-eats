@@ -19,6 +19,7 @@ import {
 } from '@oyo/shared';
 import type { AuthContext } from '../auth/auth.service.js';
 import { CurrentAuth, RequirePermission } from '../auth/decorators.js';
+import { RateLimit } from '../common/rate-limit.js';
 import { UuidPipe } from '../common/uuid.pipe.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import type { Db } from '../db/client.js';
@@ -33,6 +34,7 @@ export class SlipsController {
 
   /** C08: the customer uploads a transfer slip (multipart field "slip"). */
   @Post('orders/:id/slip')
+  @RateLimit('upload')
   @HttpCode(204)
   @RequirePermission('order.place')
   @UseInterceptors(

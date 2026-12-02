@@ -90,3 +90,17 @@ export function refundable(o: { paidCents: number; refundedCents: number }): num
 export function needsOwner(amountCents: number, capCents: number | undefined): boolean {
   return capCents === undefined || amountCents > capCents;
 }
+
+/** Changes to a rider's pay outside deliveries (owner only, always with a reason). */
+export const RIDER_ADJUSTMENT_KINDS = ['bonus', 'deduction', 'cash_shortfall'] as const;
+export type RiderAdjustmentKind = (typeof RIDER_ADJUSTMENT_KINDS)[number];
+
+export const RIDER_ADJUSTMENT_LABELS: Record<RiderAdjustmentKind, string> = {
+  bonus: 'Bonus',
+  deduction: 'Deduction',
+  cash_shortfall: 'Cash shortfall taken from pay',
+};
+
+/** Signed effect on the rider's next payout: bonuses add, the others take away. */
+export const adjustmentEffect = (kind: RiderAdjustmentKind, amountCents: number) =>
+  kind === 'bonus' ? amountCents : -amountCents;

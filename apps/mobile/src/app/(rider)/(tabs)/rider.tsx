@@ -9,6 +9,10 @@ import { riderApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { Alert, Button, Card, Chip, Icon, MapPlaceholder, Text } from '@/components';
 import { RIDER_STATE, useRiderState } from '@/rider/queries';
+import { useRiderOutbox, withOutbox } from '@/rider/outbox';
+import { OutboxBanner } from '@/rider/OutboxBanner';
+import { RunStops } from '@/rider/RunStops';
+import { ShiftHints } from '@/rider/ShiftHints';
 import { colors } from '@/theme/tokens';
 
 /** R01 / R02: offline or waiting for a job; the current job if there is one. */
@@ -34,7 +38,11 @@ export default function RiderHome() {
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: RIDER_STATE }),
   });
-  const job = s?.jobs[0];
+  const outbox = useRiderOutbox((o) => o.items);
+  const jobs = withOutbox(s?.jobs ?? [], outbox);
+  const job = jobs[0];
+  // A batch run (RID-09): its orders share a batch id.
+  const run = job?.batchId ? jobs.filter((j) => j.batchId === job.batchId) : [];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.page }}>
@@ -50,7 +58,9 @@ export default function RiderHome() {
       </View>
       <Card style={styles.sheet}>
         {state.error ? <Alert tone="danger" message={errorMessage(state.error)} /> : null}
-        {job ? (
+        {run.length > 1 ? (
+          <RunStops jobs={run} />
+        ) : job ? (
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push(`/job/${job.orderId}`)}
@@ -82,6 +92,8 @@ export default function RiderHome() {
             </View>
           </View>
         )}
+        <OutboxBanner />
+        <ShiftHints online={!!s?.online} />
         {s && s.consecutiveMisses >= 3 && !s.online ? (
           <Alert message="You missed 3 offers in a row, so you were set offline. Go online when you're ready." />
         ) : null}

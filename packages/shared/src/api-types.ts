@@ -353,6 +353,16 @@ export interface DispatchBoard {
   doneToday: DispatchOrder[];
 }
 
+/** A05: a batch preview with the riders who can take all of it. */
+export interface BatchPreview {
+  orders: { orderId: string; reference: string; restaurantName: string; payoutCents: number }[];
+  stops: { kind: 'pickup' | 'dropoff'; orderId: string; reference: string; place: string }[];
+  /** Straight line, restaurant to last drop-off. */
+  routeMeters: number;
+  payoutCents: number;
+  candidates: CandidateRider[];
+}
+
 export interface CandidateRider {
   id: string;
   name: string;
@@ -376,6 +386,13 @@ export interface AssignmentLock {
 
 // Rider (R01-R08)
 
+/** Reply to a location check-in: the background shift service rings any offer from this. */
+export interface RiderLocationResponse {
+  /** False once the rider is offline (they or dispatch switched it): the service stops. */
+  online: boolean;
+  offer: RiderOffer | null;
+}
+
 export interface RiderOffer {
   id: string;
   orderId: string;
@@ -384,10 +401,22 @@ export interface RiderOffer {
   /** Area only before accepting (RID-03): distance from the restaurant to the drop-off. */
   dropoffDistanceMeters: number;
   itemCount: number;
-  /** Cash to collect at the door (COD), 0 when prepaid. */
+  /** Cash to collect at the door (COD), 0 when prepaid. For a batch, all of it. */
   collectCents: number;
+  /** For a batch, the combined payout (RID-09). */
   payoutCents: number;
   expiresAt: string;
+  /** A batch run (ADM-04): every order in it, answered together. Null for one order. */
+  batch: {
+    id: string;
+    orders: {
+      orderId: string;
+      reference: string;
+      restaurantName: string;
+      itemCount: number;
+      collectCents: number;
+    }[];
+  } | null;
 }
 
 export interface RiderJob {
@@ -410,6 +439,8 @@ export interface RiderJob {
   /** Cash to collect at the door (COD). */
   collectCents: number;
   payoutCents: number;
+  /** Part of a batch run (RID-09): its stops are shown together. */
+  batchId: string | null;
 }
 
 export interface RiderState {
@@ -524,6 +555,17 @@ export interface CashHandoverRecord {
 }
 
 /** A09: one rider in detail. */
+export interface RiderAdjustmentRecord {
+  id: string;
+  kind: 'bonus' | 'deduction' | 'cash_shortfall';
+  amountCents: number;
+  reason: string;
+  createdBy: string;
+  createdAt: string;
+  /** On a statement already (not editable from here on). */
+  settled: boolean;
+}
+
 export interface AdminRiderDetail extends AdminRiderSummary {
   phone: string | null;
   nicOnFile: boolean;
@@ -537,6 +579,10 @@ export interface AdminRiderDetail extends AdminRiderSummary {
   handovers: CashHandoverRecord[];
   /** Recent 1-2 star rider ratings with a comment. */
   lowRatings: { rating: number; body: string | null; tags: string[]; at: string }[];
+  /** Bonuses and deductions, newest first. */
+  adjustments: RiderAdjustmentRecord[];
+  /** Cash still with the rider (ledger), the most a shortfall deduction can take. */
+  cashOwedCents: number;
 }
 
 /** A16, A17: a restaurant statement or rider payout for one period (ADM-13, ADM-14). */
@@ -579,8 +625,10 @@ export interface MenuChangeRequest {
   /** Live values; null for a new item. */
   before: MenuItemFields | null;
   after: MenuItemFields;
-  /** New items: their choice groups, for the reviewer. */
+  /** New items: their choice groups; edits that change them: the new groups. */
   groups: { name: string; required: boolean; options: string[] }[];
+  /** Edits that change the choice groups: the live ones, to compare. Null otherwise. */
+  beforeGroups: { name: string; required: boolean; options: string[] }[] | null;
   status: 'pending' | 'approved' | 'rejected';
   adminNote: string | null;
   restaurantId: string;
@@ -595,7 +643,7 @@ export interface RestaurantMenuItem extends MenuItem {
   /** live: on the customer menu; pending: a new item waiting; rejected: a new item turned down. */
   status: 'live' | 'pending' | 'rejected';
   /** A change waiting for approval on a live item. */
-  pendingChange: { requestId: string; after: MenuItemFields } | null;
+  pendingChange: { requestId: string; after: MenuItemFields; groupsChanged: boolean } | null;
 }
 
 export interface RestaurantMenu {
@@ -651,6 +699,8 @@ export interface RiderEarnings {
     deliveredAt: string;
   }[];
   payouts: SettlementSummary[];
+  /** Bonuses and deductions, newest first. */
+  adjustments: RiderAdjustmentRecord[];
 }
 
 export interface RefundRecord {
@@ -850,4 +900,30 @@ export interface RiderProfile {
   vehicle: string;
   plate: string;
   emergencyContact: { name: string; phone: string } | null;
+}
+
+/** ADM-22: a broadcast the owner sent. */
+export interface BroadcastRecord {
+  id: string;
+  audience: 'riders' | 'restaurants' | 'all';
+  urgent: boolean;
+  title: string;
+  body: string;
+  recipients: number;
+  sentBy: string;
+  sentAt: string;
+}
+
+/** NOT-05: the message editor: every variant, its default text and the owner's wording. */
+export interface NotificationTemplates {
+  catalog: {
+    key: string;
+    event: string;
+    audience: 'customer' | 'rider' | 'restaurant' | 'dispatch';
+    critical: boolean;
+    title: string;
+    body: string;
+  }[];
+  overrides: Record<string, { title?: string; body?: string }>;
+  variables: Record<string, string>;
 }

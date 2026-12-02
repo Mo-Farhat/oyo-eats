@@ -79,7 +79,7 @@ npm run demo:simulate -w @oyo/api -- --you kitchen   # orders + autopilot for th
 - Background work goes through pg-boss in `jobs/jobs.module.ts` (`QUEUES`, workers, schedules). Tests build the app with `jobs: false`.
 - HTTP tests: `AppModule.forRoot(testConfig(), { db: tx, jobs: false, imports: [...] })` inside `inRollback` (see `access.e2e.test.ts`). Requests share the one transaction, so send them one at a time.
 - Tests share the dev database with seeded demo data: filter assertions to your own fixtures rather than counting whole tables.
-- API integration tests are slow from here (every round trip goes to Neon in Singapore); `vitest.config.ts` allows 30 s per test.
+- API integration tests are slow from here (every round trip goes to Neon in Singapore); `vitest.config.ts` allows 90 s per test (the heavy bank-transfer tests need it when every file runs at once).
 - TypeScript is pinned to `~6.0` to match Expo SDK 58 and typescript-eslint; don't bump it to 7 independently.
 
 ## Planned layout

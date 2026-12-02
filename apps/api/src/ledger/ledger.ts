@@ -236,3 +236,37 @@ export async function postRefundPaid(
     ],
   });
 }
+
+/**
+ * A bonus or deduction on a rider's pay. Bonus: more pay owed. Deduction (fine, damage): less pay
+ * owed, kept as other income. Cash shortfall: cash the rider still holds is taken from their pay.
+ */
+export async function postRiderAdjustment(
+  tx: Tx,
+  a: {
+    id: string;
+    riderId: string;
+    kind: 'bonus' | 'deduction' | 'cash_shortfall';
+    amountCents: number;
+    actorId: string;
+  },
+) {
+  const entries: Posting[] =
+    a.kind === 'bonus'
+      ? [
+          { account: 'rider_pay_expense', amountCents: a.amountCents },
+          { account: 'rider_payable', partyId: a.riderId, amountCents: -a.amountCents },
+        ]
+      : [
+          { account: 'rider_payable', partyId: a.riderId, amountCents: a.amountCents },
+          a.kind === 'deduction'
+            ? { account: 'other_income', amountCents: -a.amountCents }
+            : { account: 'rider_cash', partyId: a.riderId, amountCents: -a.amountCents },
+        ];
+  await post(tx, {
+    kind: `rider_${a.kind}`,
+    memo: `adjustment ${a.id}`,
+    createdBy: a.actorId,
+    entries,
+  });
+}

@@ -102,7 +102,7 @@ export function ItemSheet({
         </View>
       }
     >
-      <Photo style={{ height: 150 }} />
+      <Photo style={{ height: 150 }} uri={item.photoUrl} />
       <View style={styles.title}>
         <View style={{ flex: 1, gap: 4 }}>
           <Text variant="h2" accessibilityRole="header">

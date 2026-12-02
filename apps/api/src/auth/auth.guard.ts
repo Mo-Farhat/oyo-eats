@@ -8,13 +8,14 @@ import {
 import { Reflector } from '@nestjs/core';
 import { can, type Permission } from '@oyo/shared';
 import { ApiError } from '../common/api-error.js';
-import { AuthService } from './auth.service.js';
+import { AuthService, requireRecentAuth } from './auth.service.js';
 import {
   ALLOW_LIMITED,
   IS_PUBLIC,
   PERMISSIONS,
   SIGNED_IN,
   type AuthedRequest,
+  RECENT_AUTH,
 } from './decorators.js';
 
 /** Global guard: authenticates the bearer token, then applies the route's access rule. */
@@ -43,6 +44,7 @@ export class AuthGuard implements CanActivate {
     const permissions = read<Permission[]>(PERMISSIONS);
     if (permissions) {
       if (!permissions.every((p) => can(auth.role, p))) throw new ApiError('forbidden');
+      if (read<boolean>(RECENT_AUTH)) requireRecentAuth(auth);
       return true;
     }
     if (read<boolean>(SIGNED_IN)) return true;

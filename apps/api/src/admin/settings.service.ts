@@ -1,4 +1,12 @@
-import type { AdminSettings } from '@oyo/shared';
+import {
+  notificationCatalog,
+  TEMPLATE_VARIABLES,
+  unknownPlaceholders,
+  type AdminSettings,
+  type NotificationTemplates,
+  type TemplateOverridesInput,
+} from '@oyo/shared';
+import { ApiError } from '../common/api-error.js';
 import { inArray } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
 import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
@@ -76,6 +84,60 @@ export class SettingsAdminService {
         });
       }
       return input;
+    });
+  }
+
+  /** NOT-05: every message variant with its default text and the owner's wording. */
+  templates(): Promise<NotificationTemplates> {
+    return withScope(this.db, PLATFORM, async (tx) => ({
+      catalog: notificationCatalog(),
+      overrides: (await loadSettings(tx)).notificationTemplates,
+      variables: { ...TEMPLATE_VARIABLES },
+    }));
+  }
+
+  /**
+   * Replaces the owner's wording. Only known messages and placeholders; never a phone number (a
+   * push shows on a locked screen, NOT-05). An empty field goes back to the default.
+   */
+  setTemplates(auth: AuthContext, input: TemplateOverridesInput): Promise<NotificationTemplates> {
+    const known = new Set(notificationCatalog().map((c) => c.key));
+    const clean: Record<string, { title?: string; body?: string }> = {};
+    for (const [key, o] of Object.entries(input.overrides)) {
+      if (!known.has(key)) throw new ApiError('invalid_input', { field: 'key', key });
+      const entry: { title?: string; body?: string } = {};
+      for (const field of ['title', 'body'] as const) {
+        const text = o[field]?.trim();
+        if (!text) continue;
+        const bad = unknownPlaceholders(text);
+        if (bad.length) throw new ApiError('invalid_input', { field, key, placeholders: bad });
+        if (/\+?\d[\d\s-]{8,}/.test(text))
+          throw new ApiError('invalid_input', { field, key, reason: 'phone_number' });
+        entry[field] = text;
+      }
+      if (entry.title || entry.body) clean[key] = entry;
+    }
+    return withScope(this.db, PLATFORM, async (tx) => {
+      const before = (await loadSettings(tx)).notificationTemplates;
+      await tx
+        .insert(settings)
+        .values({ key: 'notificationTemplates', value: clean })
+        .onConflictDoUpdate({ target: settings.key, set: { value: clean } });
+      await tx.insert(auditLog).values({
+        actorAccountId: auth.accountId,
+        actorRole: auth.role,
+        action: 'settings.templates_changed',
+        targetType: 'settings',
+        targetId: 'notificationTemplates',
+        before,
+        after: clean,
+        deviceId: auth.deviceId,
+      });
+      return {
+        catalog: notificationCatalog(),
+        overrides: clean,
+        variables: { ...TEMPLATE_VARIABLES },
+      };
     });
   }
 }

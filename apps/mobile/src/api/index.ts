@@ -1,5 +1,11 @@
 import type {
+  NotificationTemplates,
+  BatchPreview,
+  BroadcastInput,
+  BroadcastRecord,
   ItemChangeChoice,
+  RiderAdjustmentInput,
+  RiderLocationResponse,
   MarkItemUnavailableInput,
   ReconciliationRun,
   RiderProfile,
@@ -68,6 +74,7 @@ import type {
 import { Platform } from 'react-native';
 import { useSession } from '@/auth/session';
 import { createApiClient } from './client';
+import { useReauth } from '@/auth/reauth';
 
 export { ApiRequestError } from './client';
 
@@ -80,11 +87,14 @@ export const api = createApiClient({
   getDeviceId: () => useSession.getState().deviceId,
   onTokens: (tokens: TokensResponse) => useSession.getState().setTokens(tokens),
   onSessionEnded: () => useSession.getState().signOut(),
+  onReauthRequired: () => useReauth.getState().ask(),
 });
 
 const platform = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : undefined;
 
 export const authApi = {
+  reauth: (input: { password: string; totpCode?: string }) =>
+    api.post<{ until: string }>('/auth/reauth', input),
   requestOtp: (phone: string) =>
     api.post<{ resendAfterSeconds: number }>('/auth/otp/request', { phone }, { auth: false }),
   verifyOtp: (input: { phone: string; code: string; acceptTerms?: boolean }) =>
@@ -152,6 +162,12 @@ export const customerApi = {
 };
 
 export const restaurantApi = {
+  setOptionStock: (modifierId: string, soldOut: boolean) =>
+    api.post<void>(`/restaurant/menu/options/${modifierId}/stock`, { soldOut }),
+  /** Multipart field "photo". */
+  uploadPhoto: (itemId: string, form: FormData) =>
+    api.post<void>(`/restaurant/menu/items/${itemId}/photo`, form),
+  removePhoto: (itemId: string) => api.delete<void>(`/restaurant/menu/items/${itemId}/photo`),
   board: () => api.get<RestaurantBoard>('/restaurant/board'),
   accept: (id: string, prepMinutes: number) =>
     api.post<void>(`/restaurant/orders/${id}/accept`, { prepMinutes }),
@@ -202,6 +218,13 @@ export const restaurantApi = {
 export const dispatchApi = {
   board: () => api.get<DispatchBoard>('/admin/board'),
   candidates: (orderId: string) => api.get<CandidateRider[]>(`/admin/orders/${orderId}/candidates`),
+  batchPreview: (orderIds: string[]) =>
+    api.post<BatchPreview>('/admin/batches/preview', { orderIds }),
+  batchOffer: (orderIds: string[], riderId: string) =>
+    api.post<{ batchId: string; offerIds: string[]; expiresAt: string }>('/admin/batches', {
+      orderIds,
+      riderId,
+    }),
   lock: (orderId: string) => api.post<AssignmentLock>(`/admin/orders/${orderId}/lock`),
   offer: (orderId: string, riderId: string) =>
     api.post<{ offerId: string; expiresAt: string }>(`/admin/orders/${orderId}/offer`, { riderId }),
@@ -219,6 +242,8 @@ export const dispatchApi = {
   countersign: (handoverId: string) =>
     api.post<AdminRiderDetail>(`/admin/handovers/${handoverId}/countersign`),
   forceOffline: (id: string) => api.post<AdminRiderDetail>(`/admin/riders/${id}/offline`),
+  adjustRider: (id: string, input: RiderAdjustmentInput, key: string) =>
+    api.post<AdminRiderDetail>(`/admin/riders/${id}/adjustments`, input, { idempotencyKey: key }),
   settlements: (party: 'restaurant' | 'rider') =>
     api.get<SettlementSummary[]>(`/admin/settlements?party=${party}`),
   settlement: (id: string) => api.get<SettlementDetail>(`/admin/settlements/${id}`),
@@ -282,6 +307,14 @@ export const adminApi = {
   },
   createAccount: (input: CreateAccountInput) => api.post<CreatedAccount>('/admin/accounts', input),
   resetPassword: (id: string) => api.post<CreatedAccount>(`/admin/accounts/${id}/reset-password`),
+  signOutEverywhere: (id: string) => api.post<void>(`/admin/accounts/${id}/sign-out`),
+  changeRole: (id: string, role: 'dispatcher' | 'owner') =>
+    api.post<void>(`/admin/accounts/${id}/role`, { role }),
+  broadcasts: () => api.get<BroadcastRecord[]>('/admin/broadcasts'),
+  templates: () => api.get<NotificationTemplates>('/admin/settings/templates'),
+  saveTemplates: (overrides: NotificationTemplates['overrides']) =>
+    api.put<NotificationTemplates>('/admin/settings/templates', { overrides }),
+  broadcast: (input: BroadcastInput) => api.post<BroadcastRecord>('/admin/broadcasts', input),
   setActive: (id: string, active: boolean) =>
     api.post<void>(`/admin/accounts/${id}/status`, { active }),
   decideDevice: (id: string, approve: boolean) =>
@@ -317,7 +350,7 @@ export const riderApi = {
   state: () => api.get<RiderState>('/rider/state'),
   setOnline: (online: boolean) => api.post<void>('/rider/status', { online }),
   location: (input: { lat: number; lng: number; mock?: boolean }) =>
-    api.post<void>('/rider/location', input),
+    api.post<RiderLocationResponse>('/rider/location', input),
   accept: (offerId: string) => api.post<void>(`/rider/offers/${offerId}/accept`),
   decline: (offerId: string, reason: string) =>
     api.post<void>(`/rider/offers/${offerId}/decline`, { reason }),

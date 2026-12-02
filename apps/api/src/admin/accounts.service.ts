@@ -215,6 +215,46 @@ export class AccountsService {
     });
   }
 
+  /** Ends every session for this login now (ADM-19); they sign in again with their password. */
+  forceSignOut(auth: AuthContext, id: string): Promise<void> {
+    return withScope(this.db, PLATFORM, async (tx) => {
+      await this.target(tx, auth, id);
+      await tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokeReason: 'forced_sign_out' })
+        .where(and(eq(sessions.accountId, id), isNull(sessions.revokedAt)));
+      await this.audit(tx, auth, 'account.signed_out', id);
+    });
+  }
+
+  /**
+   * Dispatcher to owner or back (ADM-19, owner only). Never your own role, and there is always
+   * another active owner. Their sessions end so the new permissions apply at once.
+   */
+  changeRole(auth: AuthContext, id: string, role: 'dispatcher' | 'owner'): Promise<void> {
+    return withScope(this.db, PLATFORM, async (tx) => {
+      if (id === auth.accountId) throw new ApiError('forbidden', { reason: 'own_role' });
+      const [a] = await tx.select().from(accounts).where(eq(accounts.id, id)).for('update');
+      if (!a || (a.role !== 'dispatcher' && a.role !== 'owner')) throw new ApiError('not_found');
+      if (a.role === role) return;
+      if (a.role === 'owner') {
+        const owners = await tx
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(eq(accounts.role, 'owner'), eq(accounts.status, 'active')))
+          .for('update');
+        if (owners.filter((o) => o.id !== id).length === 0)
+          throw new ApiError('invalid_input', { reason: 'last_owner' });
+      }
+      await tx.update(accounts).set({ role }).where(eq(accounts.id, id));
+      await tx
+        .update(sessions)
+        .set({ revokedAt: new Date(), revokeReason: 'role_changed' })
+        .where(and(eq(sessions.accountId, id), isNull(sessions.revokedAt)));
+      await this.audit(tx, auth, 'account.role_changed', id, { from: a.role, to: role });
+    });
+  }
+
   /** Approve or reject a phone waiting for approval (SEC-06). */
   decideDevice(auth: AuthContext, deviceRowId: string, approve: boolean): Promise<void> {
     return withScope(this.db, PLATFORM, async (tx) => {
@@ -244,7 +284,11 @@ export async function listAccounts(
   }
   const manageable = can(auth.role, 'restaurant.staff.manage')
     ? (['restaurant_owner', 'restaurant_staff'] as Role[])
-    : (Object.keys(RULES) as Role[]).filter((r) => can(auth.role, RULES[r]!.manage));
+    : [
+        ...(Object.keys(RULES) as Role[]).filter((r) => can(auth.role, RULES[r]!.manage)),
+        // Owners see each other, to change roles (ADM-19).
+        ...(can(auth.role, 'staff.manage') ? (['owner'] as Role[]) : []),
+      ];
   if (!manageable.length) return [];
   const rows = await tx
     .select()

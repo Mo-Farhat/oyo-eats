@@ -6,16 +6,46 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { authApi } from '@/api';
 import type { Face } from '@/auth/session';
+import { riderApi } from '@/api';
+import { PUSH_ACTIONS } from '@oyo/shared';
+import { setupNotificationChannels } from './channels';
+
+/** Accept on a job-offer notification: accept, then open the job (or the home if it's gone). */
+async function acceptFromNotification(data: { offerId?: string; orderId?: string }) {
+  try {
+    let offerId = data.offerId;
+    // A pushed offer carries only the order; the waiting offer for it has the id.
+    if (!offerId) {
+      const state = await riderApi.state();
+      if (state.offer?.orderId === data.orderId) offerId = state.offer?.id;
+    }
+    if (!offerId) throw new Error('gone');
+    await riderApi.accept(offerId);
+    router.push(`/job/${data.orderId}`);
+  } catch {
+    router.push('/rider');
+  }
+}
 
 /** Show pushes while the app is open too (the in-app screens update live anyway). Not on web. */
+/** Kinds that ring full screen inside the app already (job offers, new kitchen orders). */
+const RINGS_IN_APP = new Set(['offer_sent', 'placed', 'slip_approved', 'restaurant_reminder']);
+
 if (Platform.OS !== 'web')
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (n) => {
+      const data = (n.request.content.data ?? {}) as { kind?: string; audience?: string };
+      // The customer's copy of "slip approved" is an ordinary update.
+      const quiet =
+        RINGS_IN_APP.has(data.kind ?? '') &&
+        (data.audience === 'rider' || data.audience === 'restaurant');
+      return {
+        shouldShowBanner: !quiet,
+        shouldShowList: true,
+        shouldPlaySound: !quiet,
+        shouldSetBadge: false,
+      };
+    },
   });
 
 /** The token this phone registered, so sign-out can remove it. */
@@ -32,19 +62,8 @@ async function register(): Promise<void> {
     (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ??
     Constants.easConfig?.projectId;
   if (!projectId) return;
-  if (Platform.OS === 'android') {
-    // Offers, new orders and "rider assigned" ring through Do Not Disturb-light settings.
-    await Notifications.setNotificationChannelAsync('critical', {
-      name: 'Orders and job offers',
-      importance: Notifications.AndroidImportance.MAX,
-      sound: 'default',
-      vibrationPattern: [0, 400, 200, 400],
-    });
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'Order updates',
-      importance: Notifications.AndroidImportance.DEFAULT,
-    });
-  }
+  // Channels before the permission prompt: Android 13 asks once the first channel exists.
+  await setupNotificationChannels();
   let { status } = await Notifications.getPermissionsAsync();
   if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
   if (status !== 'granted') return;
@@ -81,7 +100,15 @@ function PhonePush({ face }: { face: Face }) {
   }, []);
   useEffect(() => {
     if (!last) return;
-    const href = target(face, last.notification.request.content.data as { orderId?: string });
+    const data = last.notification.request.content.data as {
+      orderId?: string;
+      offerId?: string;
+    };
+    if (face === 'rider' && last.actionIdentifier === PUSH_ACTIONS.accept) {
+      void acceptFromNotification(data);
+      return;
+    }
+    const href = target(face, data);
     if (href) router.push(href);
   }, [last, face]);
   return null;

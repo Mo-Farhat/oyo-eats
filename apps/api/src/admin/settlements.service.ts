@@ -9,6 +9,7 @@ import {
 } from '@oyo/shared';
 import { and, asc, desc, eq, inArray, notExists, sql } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
+import { unsettledAdjustments } from '../payouts/adjustments.js';
 import { ApiError } from '../common/api-error.js';
 import { decrypt } from '../common/crypto.js';
 import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
@@ -151,11 +152,25 @@ export class SettlementsService {
    * refunds charged to that party and not yet netted off (PRD section 9: "net of refunds").
    */
   private async unsettled(tx: Tx, party: Party, start: Date, end: Date) {
-    const [orderLines, refundLines] = await Promise.all([
+    const [orderLines, refundLines, adjustmentLines] = await Promise.all([
       this.unsettledOrders(tx, party, start, end),
       this.unsettledRefunds(tx, party, end),
+      party === 'rider' ? unsettledAdjustments(tx, end) : [],
     ]);
-    return [...orderLines.map((l) => ({ ...l, refundId: null as string | null })), ...refundLines];
+    return [
+      ...orderLines.map((l) => ({
+        ...l,
+        refundId: null as string | null,
+        adjustmentId: null as string | null,
+      })),
+      ...refundLines.map((l) => ({ ...l, adjustmentId: null as string | null })),
+      ...adjustmentLines.map((l) => ({
+        ...l,
+        orderId: null as string | null,
+        refundId: null as string | null,
+        reference: '',
+      })),
+    ];
   }
 
   private async unsettledRefunds(tx: Tx, party: Party, end: Date) {
@@ -305,6 +320,7 @@ export class SettlementsService {
             tenantId: input.party === 'restaurant' ? partyId : null,
             orderId: l.orderId,
             refundId: l.refundId,
+            adjustmentId: l.adjustmentId,
             description: l.description,
             amountCents: l.amountCents,
           })),

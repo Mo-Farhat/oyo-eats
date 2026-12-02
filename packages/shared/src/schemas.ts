@@ -242,6 +242,52 @@ export type DelayOrderInput = z.infer<typeof delayOrderSchema>;
 
 export const offerSchema = z.strictObject({ riderId: z.uuid() });
 
+/** ADM-19: an office login becomes an owner, or goes back to dispatcher. */
+export const roleChangeSchema = z.strictObject({ role: z.enum(['dispatcher', 'owner']) });
+
+/** ADM-22: an announcement (or an urgent message) to every rider and/or restaurant. */
+export const broadcastSchema = z.strictObject({
+  audience: z.enum(['riders', 'restaurants', 'all']),
+  urgent: z.boolean().default(false),
+  title: z.string().trim().min(3).max(60),
+  body: z.string().trim().min(3).max(300),
+});
+export type BroadcastInput = z.infer<typeof broadcastSchema>;
+
+/** NOT-05: the owner's wording per message variant (keys from notificationCatalog()). */
+export const templateOverridesSchema = z.strictObject({
+  overrides: z
+    .record(
+      z.string().max(80),
+      z.strictObject({
+        title: z.string().trim().max(80).optional(),
+        body: z.string().trim().max(300).optional(),
+      }),
+    )
+    .refine((r) => Object.keys(r).length <= 200, 'Too many'),
+});
+export type TemplateOverridesInput = z.infer<typeof templateOverridesSchema>;
+
+/** SEC-13: the password again, and the authenticator code when enrolled. */
+export const reauthSchema = z.strictObject({
+  password: z.string().min(1).max(200),
+  totpCode: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
+});
+export type ReauthInput = z.infer<typeof reauthSchema>;
+
+/** ADM-04: 2 to 3 orders offered to one rider as one run. */
+export const batchOrdersSchema = z
+  .array(z.uuid())
+  .min(2)
+  .max(3)
+  .refine((ids) => new Set(ids).size === ids.length, 'Each order once');
+export const batchOfferSchema = z.strictObject({ orderIds: batchOrdersSchema, riderId: z.uuid() });
+export const batchPreviewSchema = z.strictObject({ orderIds: batchOrdersSchema });
+export type BatchOfferInput = z.infer<typeof batchOfferSchema>;
+
 export const riderStatusSchema = z.strictObject({ online: z.boolean() });
 
 export const riderLocationSchema = z.strictObject({
@@ -341,15 +387,11 @@ export const categoryInputSchema = z.strictObject({
   sortOrder: z.int().min(0).max(999).default(0),
 });
 
-export const menuItemInputSchema = z.strictObject({
-  categoryId: z.uuid(),
-  name: z.string().trim().min(1).max(80),
-  description: z.string().trim().max(300).optional(),
-  priceCents: z.int().min(100).max(10_000_000),
-  dietaryTags: z.array(z.string().trim().max(20)).max(6).default([]),
-  groups: z
-    .array(
-      z.strictObject({
+/** Choice groups on a dish (RES-08): each with its options and how many to pick. */
+export const menuGroupsSchema = z
+  .array(
+    z
+      .strictObject({
         name: z.string().trim().min(1).max(40),
         minSelect: z.int().min(0).max(10),
         maxSelect: z.int().min(1).max(10),
@@ -362,10 +404,21 @@ export const menuItemInputSchema = z.strictObject({
           )
           .min(1)
           .max(20),
+      })
+      .refine((g) => g.maxSelect >= g.minSelect && g.minSelect <= g.options.length, {
+        message: 'Pick counts must fit the options',
       }),
-    )
-    .max(6)
-    .default([]),
+  )
+  .max(6);
+export type MenuGroupsInput = z.infer<typeof menuGroupsSchema>;
+
+export const menuItemInputSchema = z.strictObject({
+  categoryId: z.uuid(),
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(300).optional(),
+  priceCents: z.int().min(100).max(10_000_000),
+  dietaryTags: z.array(z.string().trim().max(20)).max(6).default([]),
+  groups: menuGroupsSchema.default([]),
 });
 
 export const menuItemUpdateSchema = z.strictObject({
@@ -374,6 +427,8 @@ export const menuItemUpdateSchema = z.strictObject({
   priceCents: z.int().min(100).max(10_000_000).optional(),
   soldOut: z.boolean().optional(),
   archived: z.boolean().optional(),
+  /** The owner takes down a dish photo (a restaurant's photo goes live without review). */
+  removePhoto: z.literal(true).optional(),
 });
 
 export type CreateAccountInput = z.infer<typeof createAccountSchema>;
@@ -423,8 +478,21 @@ export const menuEditRequestSchema = z
     description: z.string().trim().max(300).optional(),
     priceCents: z.int().min(100).max(10_000_000).optional(),
     categoryId: z.uuid().optional(),
+    /** Replaces the dish's choice groups when approved. */
+    groups: menuGroupsSchema.optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), 'Change at least one thing');
+
+/** A bonus or deduction on a rider's pay (owner only). */
+export const riderAdjustmentSchema = z.strictObject({
+  kind: z.enum(['bonus', 'deduction', 'cash_shortfall']),
+  amountCents: z.int().min(100).max(10_000_000),
+  reason: z.string().trim().min(3).max(200),
+});
+export type RiderAdjustmentInput = z.infer<typeof riderAdjustmentSchema>;
+
+/** A single option in or out of stock (T07); instant, like the item's own switch. */
+export const optionStockSchema = z.strictObject({ soldOut: z.boolean() });
 
 export const restaurantCategorySchema = z.strictObject({
   name: z.string().trim().min(1).max(40),

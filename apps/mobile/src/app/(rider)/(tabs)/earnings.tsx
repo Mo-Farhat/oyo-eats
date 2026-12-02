@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { riderApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { Alert, Card, Screen, Text } from '@/components';
+import { AdjustmentLine } from '@/admin/RiderAdjustments';
 import { StatementRow } from '@/payouts/StatementView';
 import { colors, fonts } from '@/theme/tokens';
 
@@ -69,6 +70,10 @@ export default function Earnings() {
               </View>
               <Text variant="strong">{formatLkr(r.payCents)}</Text>
             </View>
+          ))}
+          {d.adjustments.length ? <Text variant="label">Bonuses and deductions</Text> : null}
+          {d.adjustments.map((a) => (
+            <AdjustmentLine key={a.id} a={a} />
           ))}
           {d.payouts.length ? <Text variant="label">Payouts</Text> : null}
           {d.payouts.map((s) => (

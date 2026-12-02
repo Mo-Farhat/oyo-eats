@@ -8,6 +8,7 @@ import { errorMessage } from '@/api/messages';
 import {
   Alert,
   BottomBar,
+  LinkRow,
   Button,
   Card,
   IconButton,
@@ -159,6 +160,12 @@ export default function Settings() {
       }
       bodyStyle={{ gap: 12 }}
     >
+      <LinkRow
+        icon="bell"
+        label="Message Wording"
+        hint="What notifications say to customers, riders and restaurants"
+        href="/templates"
+      />
       {settings.error || save.error ? (
         <Alert tone="danger" message={errorMessage(settings.error ?? save.error)} />
       ) : null}

@@ -56,6 +56,7 @@ const STATUS = {
   totp_not_started: 400,
   invalid_token: 401,
   setup_required: 403,
+  reauth_required: 403,
   password_incorrect: 400,
   password_reused: 400,
   password_breached: 400,

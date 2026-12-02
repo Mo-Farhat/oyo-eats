@@ -157,3 +157,40 @@ describe('api client', () => {
     await expect(offline.get('/me')).rejects.toMatchObject({ code: 'network_error', status: 0 });
   });
 });
+
+describe('re-authentication (SEC-13)', () => {
+  const build = (answer: boolean) => {
+    let reauthed = false;
+    const fetchFake = vi.fn(async () =>
+      reauthed ? json(200, { saved: true }) : json(403, { error: 'reauth_required' }),
+    );
+    const ask = vi.fn(async () => {
+      reauthed = answer;
+      return answer;
+    });
+    const client = createApiClient({
+      baseUrl: 'http://api',
+      getTokens: () => tokens(1),
+      getDeviceId: () => 'device-1',
+      onTokens: async () => {},
+      onSessionEnded: async () => {},
+      onReauthRequired: ask,
+      fetch: fetchFake as unknown as typeof fetch,
+    });
+    return { client, ask, fetchFake };
+  };
+
+  it('asks for the password, then sends the request again', async () => {
+    const { client, ask, fetchFake } = build(true);
+    await expect(client.put('/admin/settings', {})).resolves.toEqual({ saved: true });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(fetchFake).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up with the error when the person cancels', async () => {
+    const { client } = build(false);
+    await expect(client.put('/admin/settings', {})).rejects.toMatchObject({
+      code: 'reauth_required',
+    });
+  });
+});

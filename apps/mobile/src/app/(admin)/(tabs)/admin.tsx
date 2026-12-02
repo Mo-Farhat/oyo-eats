@@ -7,7 +7,18 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { dispatchApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { useSession } from '@/auth/session';
-import { Alert, Button, Card, Chip, Icon, Screen, Segmented, Text } from '@/components';
+import {
+  Alert,
+  BottomBar,
+  Button,
+  Card,
+  Checkbox,
+  Chip,
+  Icon,
+  Screen,
+  Segmented,
+  Text,
+} from '@/components';
 import { mmss, useCountdown } from '@/hooks/useCountdown';
 import { SLIPS, useDispatchBoard } from '@/admin/queries';
 import { colors, fonts } from '@/theme/tokens';
@@ -29,7 +40,20 @@ function kitchen(o: DispatchOrder): { label: string; tone: 'neutral' | 'warn' | 
   return { label: 'Kitchen: Preparing', tone: 'warn' };
 }
 
-function OrderCard({ o, tab }: { o: DispatchOrder; tab: Tab }) {
+function OrderCard({
+  o,
+  tab,
+  picking,
+  picked,
+  onPick,
+}: {
+  o: DispatchOrder;
+  tab: Tab;
+  /** Batch mode: tap to add to the batch instead of opening it. */
+  picking?: boolean;
+  picked?: boolean;
+  onPick?: () => void;
+}) {
   const offerLeft = useCountdown(o.offer?.expiresAt);
   const k = kitchen(o);
   const head =
@@ -100,7 +124,12 @@ function OrderCard({ o, tab }: { o: DispatchOrder; tab: Tab }) {
           style={o.late ? { color: colors.danger } : undefined}
         >{`${ageMin(o.placedAt)} min`}</Text>
       </View>
-      {tab === 'unassigned' && !o.offer ? (
+      {picking && !o.offer ? (
+        <Checkbox label={`Add #${o.reference} to the batch`} checked={!!picked} onChange={onPick!}>
+          <Text>{picked ? 'In this batch' : 'Add to batch'}</Text>
+        </Checkbox>
+      ) : null}
+      {tab === 'unassigned' && !o.offer && !picking ? (
         <Button
           small
           label="Assign Rider"
@@ -132,6 +161,8 @@ export default function DispatchBoard() {
     refetchInterval: 15_000,
   });
   const [tab, setTab] = useState<Tab>('unassigned');
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const b = board.data;
   const lists: Record<Tab, DispatchOrder[]> = {
     unassigned: b?.unassigned ?? [],
@@ -144,6 +175,20 @@ export default function DispatchBoard() {
   return (
     <Screen
       inTabs
+      footer={
+        picking && picked.length >= 2 ? (
+          <BottomBar>
+            <Button
+              label={`Batch ${picked.length} Orders`}
+              onPress={() => {
+                router.push(`/batch?ids=${picked.join(',')}`);
+                setPicking(false);
+                setPicked([]);
+              }}
+            />
+          </BottomBar>
+        ) : undefined
+      }
       top={
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
@@ -186,8 +231,30 @@ export default function DispatchBoard() {
           { value: 'done', label: 'Done' },
         ]}
       />
+      {tab === 'unassigned' && lists.unassigned.filter((o) => !o.offer).length >= 2 ? (
+        <Button
+          small
+          variant={picking ? 'secondary' : 'ghost'}
+          label={picking ? 'Cancel Batch' : 'Build a Batch (2–3 orders)'}
+          onPress={() => {
+            setPicking(!picking);
+            setPicked([]);
+          }}
+        />
+      ) : null}
       {lists[tab].map((o) => (
-        <OrderCard key={o.id} o={o} tab={tab} />
+        <OrderCard
+          key={o.id}
+          o={o}
+          tab={tab}
+          picking={picking && tab === 'unassigned'}
+          picked={picked.includes(o.id)}
+          onPick={() =>
+            setPicked((p) =>
+              p.includes(o.id) ? p.filter((x) => x !== o.id) : p.length < 3 ? [...p, o.id] : p,
+            )
+          }
+        />
       ))}
       {b && lists[tab].length === 0 ? <Text variant="muted">Nothing here right now.</Text> : null}
     </Screen>

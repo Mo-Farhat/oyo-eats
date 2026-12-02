@@ -28,6 +28,7 @@ import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.service.js';
 import { CurrentAuth, RequirePermission } from '../auth/decorators.js';
 import { Idempotent } from '../common/idempotency.js';
+import { RateLimit } from '../common/rate-limit.js';
 import { UuidPipe } from '../common/uuid.pipe.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import type { Config } from '../config.js';
@@ -54,6 +55,7 @@ export class CustomerSupportController {
   }
 
   @Post(':id/problems')
+  @RateLimit('upload')
   @UseInterceptors(
     FilesInterceptor('photos', 3, { limits: { fileSize: PHOTO_MAX_BYTES, files: 3, fields: 4 } }),
   )

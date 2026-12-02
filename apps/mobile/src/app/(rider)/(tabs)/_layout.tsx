@@ -2,7 +2,8 @@ import { Tabs } from 'expo-router';
 import { NavBar, type NavItem } from '@/components';
 import { OfferAlert } from '@/rider/OfferAlert';
 import { useRiderState } from '@/rider/queries';
-import { useLocationReporting } from '@/rider/useLocationReporting';
+import { useOutboxFlush } from '@/rider/OutboxBanner';
+import { useShift } from '@/rider/useShift';
 import { colors } from '@/theme/tokens';
 
 const TABS: Omit<NavItem, 'onPress'>[] = [
@@ -12,10 +13,15 @@ const TABS: Omit<NavItem, 'onPress'>[] = [
   { key: 'profile', label: 'Profile', icon: 'user' },
 ];
 
-/** Rider tabs. Offers ring over every tab; location reports run while online. */
+/** Rider tabs. Offers ring over every tab; the shift service runs while online. */
 export default function RiderTabs() {
   const state = useRiderState();
-  useLocationReporting(state.data?.online ?? false, (state.data?.jobs.length ?? 0) > 0);
+  useOutboxFlush();
+  useShift(
+    state.data?.online ?? false,
+    (state.data?.jobs.length ?? 0) > 0,
+    state.data?.offer?.id ?? null,
+  );
   return (
     <>
       <Tabs

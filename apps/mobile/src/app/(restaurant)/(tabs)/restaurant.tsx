@@ -3,10 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { restaurantApi } from '@/api';
 import { errorMessage } from '@/api/messages';
-import { Alert, Card, Chip, Screen, Segmented, Text, Toggle } from '@/components';
+import { Alert, Button, Card, Chip, Screen, Segmented, Text, Toggle } from '@/components';
 import { mmss, useCountdown } from '@/hooks/useCountdown';
 import { BOARD, useBoard } from '@/restaurant/queries';
 
@@ -95,6 +95,16 @@ export default function Board() {
     done: b?.done.length ?? 0,
   };
   const list = b ? b[tab] : [];
+  // The counter tablet (section 6): New, Preparing and Ready side by side.
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
+  const [showDone, setShowDone] = useState(false);
+  const empty = (t: Tab) =>
+    t === 'new'
+      ? 'No new orders. They ring here the moment they arrive.'
+      : t === 'done'
+        ? 'Nothing finished yet today.'
+        : 'Nothing here right now.';
 
   return (
     <Screen
@@ -121,28 +131,59 @@ export default function Board() {
         <Alert message="Closed: customers can't order until you switch back on." />
       ) : null}
       {board.error ? <Alert tone="danger" message={errorMessage(board.error)} /> : null}
-      <Segmented<Tab>
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'new', label: `New ${counts.new}` },
-          { value: 'preparing', label: `Preparing ${counts.preparing}` },
-          { value: 'ready', label: `Ready ${counts.ready}` },
-          { value: 'done', label: 'Done' },
-        ]}
-      />
-      {list.map((o) => (
-        <OrderCard key={o.id} o={o} tab={tab} />
-      ))}
-      {b && list.length === 0 ? (
-        <Text variant="muted">
-          {tab === 'new'
-            ? 'No new orders. They ring here the moment they arrive.'
-            : tab === 'done'
-              ? 'Nothing finished yet today.'
-              : 'Nothing here right now.'}
-        </Text>
-      ) : null}
+      {wide ? (
+        <>
+          <View style={styles.columns}>
+            {(['new', 'preparing', 'ready'] as const).map((t) => (
+              <View key={t} style={styles.column}>
+                <View style={styles.between}>
+                  <Text variant="h3">{COLUMN[t]}</Text>
+                  <Chip
+                    tone={t === 'new' && counts.new ? 'danger' : 'neutral'}
+                    label={String(counts[t])}
+                  />
+                </View>
+                {(b?.[t] ?? []).map((o) => (
+                  <OrderCard key={o.id} o={o} tab={t} />
+                ))}
+                {b && !b[t].length ? <Text variant="muted">{empty(t)}</Text> : null}
+              </View>
+            ))}
+          </View>
+          <Button
+            small
+            variant="ghost"
+            label={showDone ? 'Hide Done' : `Done Today (${counts.done})`}
+            onPress={() => setShowDone(!showDone)}
+          />
+          {showDone ? (
+            <View style={styles.doneGrid}>
+              {(b?.done ?? []).map((o) => (
+                <View key={o.id} style={styles.doneCell}>
+                  <OrderCard o={o} tab="done" />
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'new', label: `New ${counts.new}` },
+              { value: 'preparing', label: `Preparing ${counts.preparing}` },
+              { value: 'ready', label: `Ready ${counts.ready}` },
+              { value: 'done', label: 'Done' },
+            ]}
+          />
+          {list.map((o) => (
+            <OrderCard key={o.id} o={o} tab={tab} />
+          ))}
+          {b && list.length === 0 ? <Text variant="muted">{empty(tab)}</Text> : null}
+        </>
+      )}
     </Screen>
   );
 }
@@ -150,4 +191,10 @@ export default function Board() {
 const styles = StyleSheet.create({
   header: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  columns: { flexDirection: 'row', gap: 16, alignItems: 'flex-start' },
+  column: { flex: 1, gap: 10, minWidth: 0 },
+  doneGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  doneCell: { width: '32%' },
 });
+
+const COLUMN = { new: 'New', preparing: 'Preparing', ready: 'Ready' } as const;

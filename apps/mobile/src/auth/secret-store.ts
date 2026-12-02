@@ -15,7 +15,8 @@ const native: SecretStore = {
   get: (key) => SecureStore.getItemAsync(key),
   set: (key, value) =>
     SecureStore.setItemAsync(key, value, {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      // After first unlock: the rider's shift service reads the session with the phone locked.
+      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
     }),
   remove: (key) => SecureStore.deleteItemAsync(key),
 };

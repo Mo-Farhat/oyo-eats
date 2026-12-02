@@ -4,6 +4,7 @@ import {
   type HoursOverrideInput,
   type MenuChangeRequest,
   type MenuEditRequestInput,
+  type MenuGroupsInput,
   type MenuItemFields,
   type MenuItemInput,
   type ModifierGroup,
@@ -16,6 +17,9 @@ import type { AuthContext } from '../auth/auth.service.js';
 import { scopeFor } from '../auth/scope.js';
 import { ApiError } from '../common/api-error.js';
 import { withScope, type Database, type Tx } from '../db/client.js';
+import { menuPhotoUrls, storeMenuPhoto } from '../storage/menu-photos.js';
+import type { FileStorage } from '../storage/storage.js';
+import { sameGroups, summarizeGroups, toGroupsInput } from './menu-groups.js';
 import {
   menuCategories,
   menuChangeRequests,
@@ -96,12 +100,21 @@ export async function describeRequests(tx: Tx, rows: RequestRow[]): Promise<Menu
   const catName = (id: unknown) => cats.find((c) => c.id === id)?.name ?? '—';
   return rows.map((r) => {
     const before = r.before as
-      (Omit<MenuItemFields, 'categoryName'> & { categoryId: string }) | null;
+      | (Omit<MenuItemFields, 'categoryName'> & { categoryId: string; groups?: MenuGroupsInput })
+      | null;
     const after = r.after as Partial<Omit<MenuItemFields, 'categoryName'>> & {
       categoryId?: string;
+      groups?: MenuGroupsInput;
     };
     const item = items.find((i) => i.id === r.menuItemId);
-    const beforeFields = before ? { ...before, categoryName: catName(before.categoryId) } : null;
+    const beforeFields = before
+      ? {
+          name: before.name,
+          description: before.description,
+          priceCents: before.priceCents,
+          categoryName: catName(before.categoryId),
+        }
+      : null;
     const base = beforeFields ?? {
       name: item?.name ?? '',
       description: item?.description ?? null,
@@ -120,11 +133,10 @@ export async function describeRequests(tx: Tx, rows: RequestRow[]): Promise<Menu
         priceCents: after.priceCents ?? base.priceCents,
         categoryName: after.categoryId ? catName(after.categoryId) : base.categoryName,
       },
-      groups: (groups.get(r.menuItemId ?? '') ?? []).map((g) => ({
-        name: g.name,
-        required: g.minSelect > 0,
-        options: g.options.map((o) => (o.priceCents ? `${o.name} +${o.priceCents / 100}` : o.name)),
-      })),
+      groups: after.groups
+        ? summarizeGroups(after.groups)
+        : summarizeGroups(toGroupsInput(groups.get(r.menuItemId ?? '') ?? [])),
+      beforeGroups: after.groups ? summarizeGroups(before?.groups ?? []) : null,
       status: r.status,
       adminNote: r.adminNote,
       restaurantId: r.tenantId,
@@ -140,7 +152,10 @@ export async function describeRequests(tx: Tx, rows: RequestRow[]): Promise<Menu
  * hours change instantly; new items and changes to live items wait for Oyo Eats (ADM-12).
  */
 export class RestaurantMenuService {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly storage: FileStorage,
+  ) {}
 
   private tenant(auth: AuthContext) {
     return auth.tenantId!;
@@ -165,10 +180,13 @@ export class RestaurantMenuService {
           .from(menuChangeRequests)
           .where(and(eq(menuChangeRequests.tenantId, t), eq(menuChangeRequests.status, 'pending'))),
       ]);
-      const groups = await groupsFor(
-        tx,
-        items.map((i) => i.id),
-      );
+      const [groups, photos] = await Promise.all([
+        groupsFor(
+          tx,
+          items.map((i) => i.id),
+        ),
+        menuPhotoUrls(this.storage, items),
+      ]);
       const catName = (id: string) => cats.find((c) => c.id === id)?.name ?? '';
       const toItem = (i: ItemRow): RestaurantMenuItem => {
         const change = pending.find((p) => p.kind === 'edit' && p.menuItemId === i.id);
@@ -180,7 +198,7 @@ export class RestaurantMenuService {
           name: i.name,
           description: i.description,
           priceCents: i.priceCents,
-          photoUrl: null,
+          photoUrl: photos.get(i.id) ?? null,
           dietaryTags: i.dietaryTags,
           soldOut: i.soldOut,
           groups: groups.get(i.id) ?? [],
@@ -194,6 +212,7 @@ export class RestaurantMenuService {
             change && after
               ? {
                   requestId: change.id,
+                  groupsChanged: 'groups' in (change.after as object),
                   after: {
                     name: after.name ?? i.name,
                     description:
@@ -241,6 +260,42 @@ export class RestaurantMenuService {
         .returning({ id: menuItems.id });
       if (!row) throw new ApiError('not_found');
     });
+  }
+
+  /** One option sold out or back (T07): instant, like the item's switch. */
+  setOptionStock(auth: AuthContext, modifierId: string, soldOut: boolean): Promise<void> {
+    return withScope(this.db, scopeFor(auth), async (tx) => {
+      const [row] = await tx
+        .update(modifiers)
+        .set({ soldOut })
+        .where(and(eq(modifiers.id, modifierId), eq(modifiers.tenantId, this.tenant(auth))))
+        .returning({ id: modifiers.id });
+      if (!row) throw new ApiError('not_found');
+    });
+  }
+
+  /**
+   * A dish photo (RES-08): re-encoded and stored privately, shown at once. Photos carry no price,
+   * so they don't wait for approval; the owner can take one down (admin item update).
+   */
+  async setPhoto(auth: AuthContext, itemId: string, image: Buffer | null): Promise<void> {
+    const t = this.tenant(auth);
+    const [item] = await withScope(this.db, scopeFor(auth), (tx) =>
+      tx
+        .select({ id: menuItems.id })
+        .from(menuItems)
+        .where(
+          and(eq(menuItems.id, itemId), eq(menuItems.tenantId, t), isNull(menuItems.archivedAt)),
+        ),
+    );
+    if (!item) throw new ApiError('not_found');
+    const key = image ? await storeMenuPhoto(this.storage, t, itemId, image) : null;
+    await withScope(this.db, scopeFor(auth), (tx) =>
+      tx
+        .update(menuItems)
+        .set({ photoKey: key })
+        .where(and(eq(menuItems.id, itemId), eq(menuItems.tenantId, t))),
+    );
   }
 
   /** A new item: saved as pending (hidden from customers) with a request for approval. */
@@ -351,6 +406,14 @@ export class RestaurantMenuService {
         after.priceCents = input.priceCents;
       if (input.categoryId !== undefined && input.categoryId !== item.categoryId)
         after.categoryId = input.categoryId;
+      let beforeGroups: MenuGroupsInput | undefined;
+      if (input.groups) {
+        const live = toGroupsInput((await groupsFor(tx, [itemId])).get(itemId) ?? []);
+        if (!sameGroups(live, input.groups)) {
+          after.groups = input.groups;
+          beforeGroups = live;
+        }
+      }
       if (!Object.keys(after).length) throw new ApiError('invalid_input', { reason: 'no_change' });
       const [req] = await tx
         .insert(menuChangeRequests)
@@ -363,6 +426,7 @@ export class RestaurantMenuService {
             description: item.description,
             priceCents: item.priceCents,
             categoryId: item.categoryId,
+            ...(beforeGroups ? { groups: beforeGroups } : {}),
           },
           after,
           requestedBy: auth.accountId,

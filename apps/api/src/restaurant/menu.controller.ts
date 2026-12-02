@@ -10,13 +10,17 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   historyQuerySchema,
   reviewReplySchema,
   hoursOverrideSchema,
   hoursSchema,
   itemStockSchema,
+  optionStockSchema,
   menuEditRequestSchema,
   menuItemInputSchema,
   restaurantCategorySchema,
@@ -28,7 +32,10 @@ import {
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.service.js';
 import { CurrentAuth, RequirePermission } from '../auth/decorators.js';
+import { ApiError } from '../common/api-error.js';
+import { RateLimit } from '../common/rate-limit.js';
 import { UuidPipe } from '../common/uuid.pipe.js';
+import { MENU_PHOTO_MAX_BYTES } from '../storage/menu-photos.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { RestaurantInsightsService } from './insights.service.js';
 import { RestaurantMenuService } from './menu.service.js';
@@ -71,6 +78,42 @@ export class RestaurantMenuController {
     @Body(new ZodPipe(itemStockSchema)) body: z.infer<typeof itemStockSchema>,
   ) {
     await this.service.setStock(auth, id, body.soldOut);
+  }
+
+  /** One option sold out or back (T07). */
+  @Post('menu/options/:id/stock')
+  @HttpCode(204)
+  @RequirePermission('restaurant.menu.edit')
+  async optionStock(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id', UuidPipe) id: string,
+    @Body(new ZodPipe(optionStockSchema)) body: z.infer<typeof optionStockSchema>,
+  ) {
+    await this.service.setOptionStock(auth, id, body.soldOut);
+  }
+
+  /** A dish photo (multipart field "photo"), shown at once. */
+  @Post('menu/items/:id/photo')
+  @RateLimit('upload')
+  @HttpCode(204)
+  @RequirePermission('restaurant.menu.edit')
+  @UseInterceptors(
+    FileInterceptor('photo', { limits: { fileSize: MENU_PHOTO_MAX_BYTES, files: 1, fields: 0 } }),
+  )
+  async photo(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id', UuidPipe) id: string,
+    @UploadedFile() file: { buffer: Buffer } | undefined,
+  ) {
+    if (!file?.buffer?.length) throw new ApiError('photo_invalid', { reason: 'missing' });
+    await this.service.setPhoto(auth, id, file.buffer);
+  }
+
+  @Delete('menu/items/:id/photo')
+  @HttpCode(204)
+  @RequirePermission('restaurant.menu.edit')
+  async removePhoto(@CurrentAuth() auth: AuthContext, @Param('id', UuidPipe) id: string) {
+    await this.service.setPhoto(auth, id, null);
   }
 
   @Post('menu/items/:id/changes')

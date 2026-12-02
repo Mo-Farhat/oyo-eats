@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { orderNotifications, type OrderEventContext } from './notifications.js';
+import {
+  notificationCatalog,
+  orderNotifications,
+  renderTemplate,
+  unknownPlaceholders,
+  type OrderEventContext,
+} from './notifications.js';
 import { ORDER_EVENTS } from './order-state.js';
 
 const ctx = (type: string, over: Partial<OrderEventContext> = {}): OrderEventContext => ({
@@ -106,5 +112,29 @@ describe('orderNotifications', () => {
     ).toContain('didn’t answer');
     expect(who('item_change_resolved', { payload: { by: 'kitchen' } })).toEqual([]);
     expect(who('cancelled_items_unavailable')).toEqual(['customer', 'restaurant', 'rider']);
+  });
+
+  it('lets the owner reword a message, with placeholders filled in (NOT-05)', () => {
+    const catalog = notificationCatalog();
+    expect(new Set(catalog.map((c) => c.key)).size).toBe(catalog.length);
+    const accepted = catalog.find(
+      (c) => c.event === 'restaurant_accepted' && c.body.includes('{prep}'),
+    )!;
+    expect(accepted.title).toBe('{restaurant} accepted your order');
+    const [n] = orderNotifications(ctx('restaurant_accepted'), {
+      [accepted.key]: { body: 'Cooking now, {prep} min. Thanks, {ref}!' },
+    });
+    expect(n).toMatchObject({
+      key: accepted.key,
+      title: 'Hill Top Kottu House accepted your order',
+      body: 'Cooking now, 15 min. Thanks, ABC123!',
+    });
+    // Another variant (no prep time) keeps its own text.
+    const [other] = orderNotifications(ctx('restaurant_accepted', { prepMinutes: null }), {
+      [accepted.key]: { body: 'Changed' },
+    });
+    expect(other!.body).not.toBe('Changed');
+    expect(renderTemplate('{rider} has {nope}', { rider: 'Kasun' })).toBe('Kasun has ');
+    expect(unknownPlaceholders('{ref} {phone}')).toEqual(['phone']);
   });
 });

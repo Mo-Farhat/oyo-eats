@@ -24,13 +24,14 @@ type Tab = 'rider' | 'restaurant' | 'dispatcher';
 const ROLES: Record<Tab, Role[]> = {
   rider: ['rider'],
   restaurant: ['restaurant_owner', 'restaurant_staff'],
-  dispatcher: ['dispatcher'],
+  dispatcher: ['dispatcher', 'owner'],
 };
 const ROLE_LABEL: Partial<Record<Role, string>> = {
   rider: 'Rider',
   restaurant_owner: 'Restaurant owner',
   restaurant_staff: 'Kitchen staff',
   dispatcher: 'Dispatcher',
+  owner: 'Owner',
 };
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -47,6 +48,7 @@ const ago = (iso: string) => {
  */
 export default function People() {
   const role = useSession((s) => s.session?.account.role);
+  const me = useSession((s) => s.session?.account.id);
   const owner = !!role && can(role, 'staff.manage');
   const [tab, setTab] = useState<Tab>('rider');
   const accounts = useAccounts();
@@ -67,6 +69,21 @@ export default function People() {
     },
   });
   const reset = useMutation({ mutationFn: adminApi.resetPassword });
+  const [notice, setNotice] = useState<string>();
+  const signOut = useMutation({
+    mutationFn: (a: StaffAccount) => adminApi.signOutEverywhere(a.id),
+    onSuccess: (_d, a) => setNotice(`${a.displayName} is signed out on every phone.`),
+  });
+  const changeRole = useMutation({
+    mutationFn: (v: { a: StaffAccount; role: 'dispatcher' | 'owner' }) =>
+      adminApi.changeRole(v.a.id, v.role),
+    onSuccess: (_d, v) => {
+      setNotice(
+        `${v.a.displayName} is now ${v.role === 'owner' ? 'an owner' : 'a dispatcher'}. They sign in again.`,
+      );
+      refresh();
+    },
+  });
 
   const all = accounts.data ?? [];
   const waiting = all.filter((a) => a.pendingDevices.length);
@@ -76,7 +93,13 @@ export default function People() {
     { value: 'restaurant' as const, label: 'Restaurants' },
     ...(owner ? [{ value: 'dispatcher' as const, label: 'Office' }] : []),
   ];
-  const error = accounts.error ?? device.error ?? active.error ?? reset.error;
+  const error =
+    accounts.error ??
+    device.error ??
+    active.error ??
+    reset.error ??
+    signOut.error ??
+    changeRole.error;
 
   return (
     <Screen
@@ -98,6 +121,7 @@ export default function People() {
       bodyStyle={{ gap: 12 }}
     >
       {error ? <Alert tone="danger" message={errorMessage(error)} /> : null}
+      {notice ? <Alert tone="green" message={notice} /> : null}
       {issued ? (
         <TemporaryPassword
           created={issued.created}
@@ -153,18 +177,40 @@ export default function People() {
             />
           </View>
           <View style={styles.actions}>
-            <Button
-              small
-              variant="secondary"
-              label="Reset Password"
-              loading={reset.isPending && reset.variables === a.id}
-              onPress={() =>
-                reset.mutate(a.id, {
-                  onSuccess: (created) => setIssued({ created, name: a.displayName }),
-                })
-              }
-            />
-            {a.active ? (
+            {a.role === 'owner' ? null : (
+              <Button
+                small
+                variant="secondary"
+                label="Reset Password"
+                loading={reset.isPending && reset.variables === a.id}
+                onPress={() =>
+                  reset.mutate(a.id, {
+                    onSuccess: (created) => setIssued({ created, name: a.displayName }),
+                  })
+                }
+              />
+            )}
+            {a.active && a.role !== 'owner' ? (
+              <Button
+                small
+                variant="ghost"
+                label="Sign Out Everywhere"
+                loading={signOut.isPending && signOut.variables?.id === a.id}
+                onPress={() => signOut.mutate(a)}
+              />
+            ) : null}
+            {owner && a.active && (a.role === 'dispatcher' || a.role === 'owner') && a.id !== me ? (
+              <Button
+                small
+                variant="ghost"
+                label={a.role === 'owner' ? 'Make Dispatcher' : 'Make Owner'}
+                loading={changeRole.isPending && changeRole.variables?.a.id === a.id}
+                onPress={() =>
+                  changeRole.mutate({ a, role: a.role === 'owner' ? 'dispatcher' : 'owner' })
+                }
+              />
+            ) : null}
+            {a.role === 'owner' ? null : a.active ? (
               <Button small variant="ghost" label="Switch Off" onPress={() => setSwitchOff(a)} />
             ) : (
               <Button

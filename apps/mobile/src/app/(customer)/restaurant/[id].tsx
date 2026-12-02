@@ -170,7 +170,7 @@ export default function RestaurantScreen() {
                       </Text>
                     )}
                   </View>
-                  <Photo size={80} />
+                  <Photo size={80} uri={i.photoUrl} />
                 </Pressable>
               ))}
             </View>

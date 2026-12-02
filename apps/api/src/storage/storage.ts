@@ -12,6 +12,11 @@ export interface FileStorage {
   get(key: string): Promise<{ data: Buffer; contentType: string } | null>;
   /** A URL that works for `ttlSeconds`. */
   signedUrl(key: string, ttlSeconds: number): Promise<string>;
+  /**
+   * A URL that works until `until` and is the same for every call with the same `until`, so
+   * clients can cache what it points to (menu photos).
+   */
+  stableUrl(key: string, until: Date): Promise<string>;
 }
 
 const KEY_PATTERN = /^[a-z0-9][a-z0-9/_.-]{0,200}$/;
@@ -66,6 +71,12 @@ export class LocalDiskStorage implements FileStorage {
   async signedUrl(key: string, ttlSeconds: number): Promise<string> {
     assertKey(key);
     const expires = Math.floor(this.clock().getTime() / 1000) + ttlSeconds;
+    return `${this.baseUrl}/files/${encodeURIComponent(key)}?expires=${expires}&sig=${this.signature(key, expires)}`;
+  }
+
+  async stableUrl(key: string, until: Date): Promise<string> {
+    assertKey(key);
+    const expires = Math.floor(until.getTime() / 1000);
     return `${this.baseUrl}/files/${encodeURIComponent(key)}?expires=${expires}&sig=${this.signature(key, expires)}`;
   }
 

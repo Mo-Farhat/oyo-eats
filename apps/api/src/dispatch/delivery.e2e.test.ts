@@ -33,9 +33,8 @@ async function rider(h: Harness, tx: Tx, name: string, at: { lat: number; lng: n
     204,
   );
   expect(
-    (await h.http('POST', '/rider/location', { token, body: { ...at, batteryPercent: 80 } }))
-      .status,
-  ).toBe(204);
+    (await h.http('POST', '/rider/location', { token, body: { ...at, batteryPercent: 80 } })).body,
+  ).toEqual({ online: true, offer: null });
   return { token, id: me.body.accountId as string };
 }
 
@@ -162,12 +161,26 @@ describe.skipIf(!testDatabaseUrl)('a delivery end to end', () => {
             (await h.http('POST', `/rider/offers/${offer2.offerId}/accept`, { token: far.token }))
               .body.error,
           ).toBe('invalid_transition');
+          // The next check-in carries the offer, for the background shift service to ring.
+          const checkIn = async () =>
+            (
+              await h.http('POST', '/rider/location', {
+                token: far.token,
+                body: { lat: 9.7, lng: 80.0255 },
+              })
+            ).body;
+          expect((await checkIn()).offer).toBeNull();
           const offer3 = (
             await h.http('POST', `/admin/orders/${order.id}/offer`, {
               token: dispatcher,
               body: { riderId: far.id },
             })
           ).body;
+          expect((await checkIn()).offer).toMatchObject({
+            id: offer3.offerId,
+            orderId: order.id,
+            itemCount: expect.any(Number),
+          });
           expect(
             (await h.http('POST', `/rider/offers/${offer3.offerId}/accept`, { token: far.token }))
               .status,

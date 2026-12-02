@@ -1,5 +1,8 @@
 import { Body, Controller, Get, HttpCode, Inject, Module, Param, Post } from '@nestjs/common';
 import {
+  batchOfferSchema,
+  batchPreviewSchema,
+  type BatchOfferInput,
   declineOfferSchema,
   deliverSchema,
   offerSchema,
@@ -11,6 +14,7 @@ import {
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.service.js';
 import { CurrentAuth, RequirePermission } from '../auth/decorators.js';
+import { RateLimit } from '../common/rate-limit.js';
 import { UuidPipe } from '../common/uuid.pipe.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import type { Config } from '../config.js';
@@ -28,6 +32,24 @@ export class DispatchController {
   @RequirePermission('orders.view_all')
   board() {
     return this.dispatch.board();
+  }
+
+  /** A05: preview a batch of 2-3 orders and the riders who can take it. */
+  @Post('batches/preview')
+  @HttpCode(200)
+  @RequirePermission('orders.assign')
+  batchPreview(@Body(new ZodPipe(batchPreviewSchema)) body: z.infer<typeof batchPreviewSchema>) {
+    return this.dispatch.batchPreview(body.orderIds);
+  }
+
+  /** ADM-04: offer the batch to one rider as one run. */
+  @Post('batches')
+  @RequirePermission('orders.assign')
+  batchOffer(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodPipe(batchOfferSchema)) body: BatchOfferInput,
+  ) {
+    return this.dispatch.batchOffer(auth, body.orderIds, body.riderId);
   }
 
   @Get('orders/:id/candidates')
@@ -82,13 +104,14 @@ export class RiderController {
   }
 
   @Post('location')
-  @HttpCode(204)
+  @RateLimit('location')
+  @HttpCode(200)
   @RequirePermission('rider.go_online')
   async location(
     @CurrentAuth() auth: AuthContext,
     @Body(new ZodPipe(riderLocationSchema)) body: RiderLocationInput,
   ) {
-    await this.rider.location(auth, body);
+    return this.rider.location(auth, body);
   }
 
   @Post('offers/:id/accept')

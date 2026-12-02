@@ -36,7 +36,7 @@ function ItemRow({
         onPress={() => router.push(`/dish/${item.id}`)}
         style={styles.rowMain}
       >
-        <Photo size={56} />
+        <Photo size={56} uri={item.photoUrl} />
         <View style={{ flex: 1, gap: 3 }}>
           <Text variant="strong">{item.name}</Text>
           <Text variant="small" numberOfLines={1}>{`${formatLkr(item.priceCents)}${extras}`}</Text>

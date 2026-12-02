@@ -42,7 +42,7 @@ const time = (iso: string) =>
     minute: '2-digit',
   });
 
-/** C09 (first pass) and C10: timeline, the rider with a Call button, totals, cancel. Live map follows. */
+/** C09 and C10: timeline, the rider with a Call button, totals, cancel. No map: customers never see the rider's position (DECISIONS, maps). */
 export default function OrderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const queryClient = useQueryClient();

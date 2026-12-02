@@ -2,7 +2,7 @@ import { formatLkr, type AdminRestaurantDetail, type CreatedAccount } from '@oyo
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { adminApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { HoursEditor } from '@/admin/HoursEditor';
@@ -17,6 +17,7 @@ import {
   Chip,
   ConfirmSheet,
   IconButton,
+  Photo,
   Screen,
   Sheet,
   Text,
@@ -98,8 +99,17 @@ export default function RestaurantSetup() {
     },
   });
   const editItem = useMutation({
-    mutationFn: (v: { itemId: string; soldOut?: boolean; archived?: boolean }) =>
-      adminApi.updateItem(id, v.itemId, { soldOut: v.soldOut, archived: v.archived }),
+    mutationFn: (v: {
+      itemId: string;
+      soldOut?: boolean;
+      archived?: boolean;
+      removePhoto?: true;
+    }) =>
+      adminApi.updateItem(id, v.itemId, {
+        soldOut: v.soldOut,
+        archived: v.archived,
+        removePhoto: v.removePhoto,
+      }),
     onSuccess: () => fresh(),
   });
   const reset = useMutation({
@@ -218,8 +228,19 @@ export default function RestaurantSetup() {
                 {c.items.length === 0 ? <Text variant="small">No items yet</Text> : null}
                 {c.items.map((i) => (
                   <View key={i.id} style={[styles.item, i.archived && { opacity: 0.5 }]}>
+                    <Photo size={48} uri={i.photoUrl} />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text variant="strong">{i.name}</Text>
+                      {i.photoUrl && !i.archived ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => editItem.mutate({ itemId: i.id, removePhoto: true })}
+                        >
+                          <Text variant="small" style={{ color: colors.danger }}>
+                            Take down photo
+                          </Text>
+                        </Pressable>
+                      ) : null}
                       <Text variant="small">
                         {[
                           formatLkr(i.priceCents),

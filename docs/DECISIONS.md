@@ -128,6 +128,17 @@ Taken from the design canvas (`project/ds/oyo-eats/tokens.json`):
 - **Unavailable items (RES-05)**: the kitchen marks part of a preparing line unavailable and may offer a plain substitute (no required choices). The customer swaps or removes it within `timers.itemChangeSeconds` (3 min); no answer removes it; no substitute removes it at once; nothing left cancels the order (`cancelled_items_unavailable`, system). Ready is held while an answer is pending. The order's totals change in place: cash orders collect the new total; prepaid orders get a `refunds` row (`item_unavailable`, attribution restaurant, `order_adjusted`) on a `refund_bank_transfer` case. `order_adjusted` refunds are not netted off the restaurant's statement, because the lower food total already pays them less. A prepaid substitute can't cost more than what it replaces. What a prepaid customer paid is `payments.amount_cents`, not the (possibly lowered) order total.
 - **Push**: Expo push (Apple's service on iPhone, Firebase Cloud Messaging on Android, free plan, no card). Firebase project `oyoeatsapp`, separate from the Maps Google Cloud project.
 
+## Decided 2026-11-05
+
+- **Request budgets (SEC-26)**: every route has a per-minute budget (`common/rate-limit.ts`): 240 by default, 12 for photo and slip uploads, 60 for rider location check-ins. Signed-in callers count by account; signed-out callers by IP with three times the budget, because Sri Lankan mobile carriers put many phones behind one address. The per-IP sign-in limit is 60 a minute for the same reason; per-phone OTP limits and the account lockout do the real protection.
+- **One API instance** until it is regularly over 70% CPU or a second town launches. Scaling out then needs the request counts and throttler store in Postgres and a Postgres adapter for Socket.IO; pg-boss timers already run safely on several instances.
+
+## Decided 2026-11-05 (maps)
+
+- **No live tracking for customers.** A rider can carry a batch, so customers never see the rider's position. Their only map is the address pin (C01, drag or GPS). The order screen shows the status steps, ETA and the rider's name with a call button; the API never sends rider locations to customers.
+- **Riders**: the job screen maps the current destination (restaurant before pickup, customer after); a batch run maps all stops in order. Turn-by-turn is the Navigate button (opens Google Maps). An in-app route line waits for the Routes API (billing).
+- **Office**: rider positions on the assign map (A04) and live map (A07) stay, internal only.
+
 ## Open decisions
 
 | # | Decision | Default until decided |

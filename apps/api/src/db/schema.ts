@@ -96,6 +96,7 @@ export const ledgerAccountEnum = pgEnum('ledger_account', [
   'refund_expense',
   'cash_variance', // shortfalls and write-offs on cash handovers
   'rider_pay_expense', // per-delivery rider pay, owed through rider_payable
+  'other_income', // deductions from rider pay (fines, damage)
 ]);
 export const settlementStatusEnum = pgEnum('settlement_status', ['draft', 'reviewed', 'paid']);
 export const settlementPartyEnum = pgEnum('settlement_party', ['restaurant', 'rider']);
@@ -268,6 +269,8 @@ export const sessions = pgTable(
     refreshExpiresAt: at().notNull(),
     /** Limited sessions may only change the password or enrol TOTP. */
     limited: boolean().notNull().default(false),
+    /** When this session family last proved its password (sign-in or re-auth, SEC-13). */
+    authenticatedAt: at(),
     ip: inet(),
     createdAt: createdAt(),
     rotatedAt: at(),
@@ -617,7 +620,10 @@ export const offers = pgTable(
   'offers',
   {
     id: id(),
-    orderId: uuid().references(() => orders.id),
+    orderId: uuid()
+      .notNull()
+      .references(() => orders.id),
+    /** Set on every offer of a batch run (ADM-04): they are sent, answered and expire together. */
     batchId: uuid().references(() => batches.id),
     riderId: uuid()
       .notNull()
@@ -633,14 +639,11 @@ export const offers = pgTable(
     respondedAt: at(),
   },
   (t) => [
-    check('order_xor_batch', sql`(${t.orderId} is null) <> (${t.batchId} is null)`),
-    // One live offer per order or batch at a time.
+    // One live offer per order at a time.
     uniqueIndex('offers_one_pending_per_order')
       .on(t.orderId)
       .where(sql`${t.outcome} = 'pending' and ${t.orderId} is not null`),
-    uniqueIndex('offers_one_pending_per_batch')
-      .on(t.batchId)
-      .where(sql`${t.outcome} = 'pending' and ${t.batchId} is not null`),
+    index().on(t.batchId),
     index().on(t.riderId, t.sentAt),
   ],
 );
@@ -699,6 +702,34 @@ export const bankSlips = pgTable(
     uniqueIndex().on(t.imageSha256),
     uniqueIndex().on(t.bankReference),
     index().on(t.status, t.uploadedAt),
+  ],
+);
+
+/**
+ * Bonuses and deductions on a rider's pay (owner only, with a reason). A cash shortfall
+ * deduction takes cash the rider still owes out of their pay instead. Each one posts to the
+ * ledger and lands on the rider's next statement.
+ */
+export const riderAdjustments = pgTable(
+  'rider_adjustments',
+  {
+    id: id(),
+    riderId: uuid()
+      .notNull()
+      .references(() => riders.accountId),
+    kind: text().notNull(), // bonus | deduction | cash_shortfall
+    /** Always positive; the kind says which way it goes. */
+    amountCents: cents().notNull(),
+    reason: text().notNull(),
+    createdBy: uuid()
+      .notNull()
+      .references(() => accounts.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index().on(t.riderId, t.createdAt),
+    check('adjustment_positive', sql`${t.amountCents} > 0`),
+    check('adjustment_kind', sql`${t.kind} in ('bonus', 'deduction', 'cash_shortfall')`),
   ],
 );
 
@@ -801,6 +832,8 @@ export const settlementLines = pgTable(
     orderId: uuid().references(() => orders.id),
     /** A refund netted off this statement (PRD section 9). */
     refundId: uuid().references((): AnyPgColumn => refunds.id),
+    /** A rider bonus or deduction on this statement. */
+    adjustmentId: uuid().references((): AnyPgColumn => riderAdjustments.id),
     description: text().notNull(),
     amountCents: cents().notNull(),
   },
@@ -912,6 +945,12 @@ export const notifications = pgTable(
     pushStatus: text().notNull().default('pending'), // pending | sent | no_device | failed
     pushAttempts: smallint().notNull().default(0),
     pushError: text(),
+    /** Expo push tickets for a critical message, checked for a receipt 20 s later (NOT-01). */
+    pushTicketIds: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    receiptCheckedAt: at(),
     sentAt: at(),
     readAt: at(),
     createdAt: createdAt(),

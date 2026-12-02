@@ -7,7 +7,8 @@ import { ZodPipe } from '../common/zod.pipe.js';
 import type { Db } from '../db/client.js';
 import type { Routing } from '../routing/routing.js';
 import { ReviewsService } from '../reviews/reviews.service.js';
-import { DB, ROUTING } from '../tokens.js';
+import type { FileStorage } from '../storage/storage.js';
+import { DB, ROUTING, STORAGE } from '../tokens.js';
 import { CatalogService } from './catalog.service.js';
 
 @Controller('restaurants')
@@ -48,8 +49,9 @@ export class CatalogController {
   providers: [
     {
       provide: CatalogService,
-      inject: [DB, ROUTING],
-      useFactory: (db: Db, routing: Routing) => new CatalogService(db, routing),
+      inject: [DB, ROUTING, STORAGE],
+      useFactory: (db: Db, routing: Routing, storage: FileStorage) =>
+        new CatalogService(db, routing, storage),
     },
     { provide: ReviewsService, inject: [DB], useFactory: (db: Db) => new ReviewsService(db) },
   ],

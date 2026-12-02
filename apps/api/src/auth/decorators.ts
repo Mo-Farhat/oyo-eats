@@ -27,6 +27,9 @@ export const Public = () => SetMetadata(IS_PUBLIC, true);
 export const SignedIn = () => SetMetadata(SIGNED_IN, true);
 export const RequirePermission = (...permissions: [Permission, ...Permission[]]) =>
   SetMetadata(PERMISSIONS, permissions);
+/** SEC-13: the action needs a sign-in or re-authentication within the last 10 minutes. */
+export const RECENT_AUTH = 'access:recentAuth';
+export const RecentAuth = () => SetMetadata(RECENT_AUTH, true);
 export const AllowLimited = () => applyDecorators(SetMetadata(ALLOW_LIMITED, true), SignedIn());
 
 export type AuthedRequest = Request & { auth?: AuthContext };

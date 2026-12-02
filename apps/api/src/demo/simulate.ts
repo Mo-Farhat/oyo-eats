@@ -364,6 +364,24 @@ async function main() {
 
   const dispatchTick = async (d: Client) => {
     const b = await d.call('GET', '/admin/board');
+    // Now and then two waiting orders go out as one batch run (ADM-04).
+    const open = (b.unassigned as Json[]).filter((o) => !o.offer);
+    if (open.length >= 2 && Math.random() < 0.35) {
+      const ids = open.slice(0, 2).map((o) => o.id);
+      const preview = await d
+        .call('POST', '/admin/batches/preview', { orderIds: ids })
+        .catch(() => null);
+      const pick =
+        preview &&
+        (((YOU === 'rider' &&
+          preview.candidates.find((c: Json) => c.id === humanRiderId && c.eligible)) ||
+          preview.candidates.find((c: Json) => c.eligible)) as Json | undefined);
+      if (pick) {
+        await d.call('POST', '/admin/batches', { orderIds: ids, riderId: pick.id });
+        log('dispatch', `batched #${open[0].reference} + #${open[1].reference} for ${pick.name}`);
+        return;
+      }
+    }
     for (const o of b.unassigned as Json[]) {
       if (o.offer) continue;
       await d.call('POST', `/admin/orders/${o.id}/lock`).catch(() => undefined);

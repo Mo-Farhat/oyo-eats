@@ -13,6 +13,8 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
 import { pointOf, openStates } from '../catalog/catalog.service.js';
 import { ApiError } from '../common/api-error.js';
+import { menuPhotoUrls } from '../storage/menu-photos.js';
+import type { FileStorage } from '../storage/storage.js';
 import { decrypt, encrypt } from '../common/crypto.js';
 import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
 import {
@@ -43,6 +45,7 @@ export class AdminRestaurantsService {
   constructor(
     private readonly db: Database,
     private readonly encryptionKey: Buffer,
+    private readonly storage: FileStorage,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -206,6 +209,7 @@ export class AdminRestaurantsService {
           )
       : [];
     const point = pointOf(r);
+    const photos = await menuPhotoUrls(this.storage, items);
     return {
       ...summary!,
       lat: point.lat,
@@ -233,7 +237,7 @@ export class AdminRestaurantsService {
             name: i.name,
             description: i.description,
             priceCents: i.priceCents,
-            photoUrl: null,
+            photoUrl: photos.get(i.id) ?? null,
             dietaryTags: i.dietaryTags,
             soldOut: i.soldOut,
             archived: i.archivedAt !== null,
@@ -401,11 +405,12 @@ export class AdminRestaurantsService {
         .where(and(eq(menuItems.id, itemId), eq(menuItems.tenantId, id)))
         .for('update');
       if (!item) throw new ApiError('not_found', { what: 'menu_item' });
-      const { archived, ...rest } = input;
+      const { archived, removePhoto, ...rest } = input;
       await tx
         .update(menuItems)
         .set({
           ...rest,
+          ...(removePhoto && { photoKey: null }),
           ...(archived !== undefined && {
             archivedAt: archived ? (item.archivedAt ?? this.clock()) : null,
           }),

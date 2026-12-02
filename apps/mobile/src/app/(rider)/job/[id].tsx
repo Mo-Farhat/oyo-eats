@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
-import { riderApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import {
   Alert,
@@ -17,6 +16,8 @@ import {
   TextField,
 } from '@/components';
 import { IssueSheet } from '@/rider/IssueSheet';
+import { sendOrQueue, useRiderOutbox, withOutbox } from '@/rider/outbox';
+import { OutboxBanner } from '@/rider/OutboxBanner';
 import { RIDER_STATE, useRiderState } from '@/rider/queries';
 import { colors, fonts } from '@/theme/tokens';
 
@@ -28,7 +29,8 @@ export default function Job() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const queryClient = useQueryClient();
   const state = useRiderState();
-  const job = state.data?.jobs.find((j) => j.orderId === id);
+  const outbox = useRiderOutbox((s) => s.items);
+  const job = withOutbox(state.data?.jobs ?? [], outbox).find((j) => j.orderId === id);
   const [cash, setCash] = useState('');
   const [reason, setReason] = useState('');
   const [issue, setIssue] = useState(false);
@@ -38,12 +40,20 @@ export default function Job() {
     if (job && !cash && job.collectCents) setCash(String(job.collectCents / 100));
   }, [job?.orderId]);
 
-  const pickup = useMutation({ mutationFn: () => riderApi.pickup(id), onSuccess: refresh });
+  const pickup = useMutation({
+    mutationFn: () => sendOrQueue({ kind: 'pickup', orderId: id, reference: job!.reference }),
+    onSuccess: refresh,
+  });
   const deliver = useMutation({
     mutationFn: () =>
-      riderApi.deliver(id, {
-        ...(job!.collectCents ? { cashCollectedCents: Math.round(Number(cash) * 100) } : {}),
-        ...(reason.trim() ? { varianceReason: reason.trim() } : {}),
+      sendOrQueue({
+        kind: 'deliver',
+        orderId: id,
+        reference: job!.reference,
+        body: {
+          ...(job!.collectCents ? { cashCollectedCents: Math.round(Number(cash) * 100) } : {}),
+          ...(reason.trim() ? { varianceReason: reason.trim() } : {}),
+        },
       }),
     onSuccess: async () => {
       await refresh();
@@ -92,6 +102,7 @@ export default function Job() {
       }
       bodyStyle={{ gap: 14 }}
     >
+      <OutboxBanner />
       {atRestaurant ? (
         <>
           <Card>

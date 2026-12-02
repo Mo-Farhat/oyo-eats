@@ -94,7 +94,7 @@ export class ProfileController {
 }
 
 @Module({
-  imports: [AuthModule, ThrottlerModule.forRoot([{ ttl: 60_000, limit: 20 }])],
+  imports: [AuthModule, ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }])],
   controllers: [ProfileController],
   providers: [
     {

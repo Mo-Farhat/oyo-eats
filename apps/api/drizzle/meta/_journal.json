@@ -127,6 +127,34 @@
       "when": 1793721277238,
       "tag": "0017_item_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1793827542748,
+      "tag": "0018_rider_adjustments",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1793828048665,
+      "tag": "0019_batch_offers",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1793828973536,
+      "tag": "0020_session_reauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793829594985,
+      "tag": "0021_push_receipts",
+      "breakpoints": true
     }
   ]
 }

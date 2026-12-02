@@ -194,4 +194,122 @@ describe.skipIf(!testDatabaseUrl)('notifications', () => {
       ),
     );
   }, 90_000);
+
+  it('rings the kitchen again for an order it hasn’t answered, once, as a new-order alarm', () => {
+    const push = new RecordingPush();
+    return inRollback((tx) =>
+      withHarness(
+        tx,
+        async (h) => {
+          const service = h.app.get(NotificationsService);
+          const r = await fixtureRestaurant(tx);
+          const kitchen = await h.staff('restaurant_staff', r.tenantId);
+          await h.http('POST', '/me/push-token', {
+            token: kitchen,
+            body: { token: 'ExponentPushToken[counterPhone01]', platform: 'android' },
+          });
+          const customer = await h.customer('+94773000058');
+          const address = await h.http('POST', '/me/addresses', {
+            token: customer,
+            body: { label: 'Home', lat: 9.665, lng: 80.0255, addressText: '1 Main Street' },
+          });
+          const order = (
+            await h.http('POST', '/orders', {
+              token: customer,
+              key: 'notify-remind-1',
+              body: {
+                restaurantId: r.tenantId,
+                addressId: address.body.id,
+                paymentMethod: 'cod',
+                items: [{ menuItemId: r.items.kottu, quantity: 1, modifierIds: [r.modifiers.hot] }],
+              },
+            })
+          ).body;
+          // A tiny response window, so the order is already past its reminder point.
+          await tx.execute(
+            sql`update settings set value = value || '{"restaurantResponseSeconds": 1}'::jsonb where key = 'timers'`,
+          );
+          await service.runOnce();
+          await service.runOnce();
+          const reminders = push.sent.filter((m) => m.title.includes('still waiting'));
+          expect(reminders).toEqual([
+            expect.objectContaining({
+              title: `#${order.reference} is still waiting`,
+              critical: true,
+              style: 'new_order',
+            }),
+          ]);
+          expect(push.sent.find((m) => m.title === `New order #${order.reference}`)).toMatchObject({
+            style: 'new_order',
+          });
+        },
+        { push },
+      ),
+    );
+  });
+
+  it('texts a critical message when its push receipt comes back failed', () => {
+    const push = new RecordingPush();
+    let n = 0;
+    const tickets = new Map<string, { ok: boolean; error?: string }>();
+    push.send = async (messages: PushMessage[]) => {
+      push.sent.push(...messages);
+      return messages.map(() => {
+        const id = `ticket-${++n}`;
+        tickets.set(id, { ok: false, error: 'MismatchSenderId' });
+        return { ok: true, ticketId: id };
+      });
+    };
+    (push as PushSender).receipts = async (ids) =>
+      new Map(ids.filter((id) => tickets.has(id)).map((id) => [id, tickets.get(id)!]));
+    return inRollback((tx) =>
+      withHarness(
+        tx,
+        async (h) => {
+          const service = h.app.get(NotificationsService);
+          const r = await fixtureRestaurant(tx);
+          const kitchen = await h.staff('restaurant_staff', r.tenantId);
+          await tx.execute(
+            sql`update accounts set phone_ciphertext = ${encrypt(h.app.get<Config>(CONFIG).encryptionKey, '+94770009001')}
+                where id = (select account_id from sessions order by created_at desc limit 1)`,
+          );
+          await h.http('POST', '/me/push-token', {
+            token: kitchen,
+            body: { token: 'ExponentPushToken[kitchenTablet9]', platform: 'android' },
+          });
+          const customer = await h.customer('+94773000059');
+          const address = await h.http('POST', '/me/addresses', {
+            token: customer,
+            body: { label: 'Home', lat: 9.665, lng: 80.0255, addressText: '1 Main Street' },
+          });
+          const order = (
+            await h.http('POST', '/orders', {
+              token: customer,
+              key: 'notify-receipt-1',
+              body: {
+                restaurantId: r.tenantId,
+                addressId: address.body.id,
+                paymentMethod: 'cod',
+                items: [{ menuItemId: r.items.kottu, quantity: 1, modifierIds: [r.modifiers.hot] }],
+              },
+            })
+          ).body;
+          await service.runOnce();
+          // 20 seconds later, the receipt says the push never reached the phone.
+          await tx.execute(
+            sql`update notifications set sent_at = now() - interval '1 minute' where kind = 'placed' and data->>'orderId' = ${order.id}`,
+          );
+          await service.checkReceipts();
+          expect(h.lastSms('+94770009001')).toContain(`New order #${order.reference}`);
+          const [row] = (
+            await tx.execute<{ push_status: string }>(
+              sql`select push_status from notifications where kind = 'placed' and data->>'orderId' = ${order.id}`,
+            )
+          ).rows;
+          expect(row!.push_status).toBe('sms');
+        },
+        { push },
+      ),
+    );
+  });
 });

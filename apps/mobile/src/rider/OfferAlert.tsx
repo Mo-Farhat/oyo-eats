@@ -59,37 +59,69 @@ export function OfferAlert({ offer }: { offer: RiderOffer | null }) {
     <Modal visible animationType="fade" statusBarTranslucent onRequestClose={() => {}}>
       <SafeAreaView style={styles.screen}>
         <View style={{ alignItems: 'center', gap: 6 }}>
-          <Chip tone="green" label="New Job · Ringing" style={{ alignSelf: 'center' }} />
+          <Chip
+            tone="green"
+            label={
+              offer!.batch ? `Batch · ${offer!.batch.orders.length} orders` : 'New Job · Ringing'
+            }
+            style={{ alignSelf: 'center' }}
+          />
           <Text variant="h1" accessibilityRole="header" style={{ textAlign: 'center' }}>
-            Accept This Delivery?
+            {offer!.batch ? 'Accept This Batch?' : 'Accept This Delivery?'}
           </Text>
         </View>
         <View style={styles.ring} accessibilityLabel={`${left} seconds left`}>
           <Text variant="big">{left}</Text>
           <Text variant="small">seconds</Text>
         </View>
-        <Card style={{ gap: 0, paddingVertical: 4 }}>
-          <View style={styles.stop}>
-            <View style={[styles.tile, { backgroundColor: colors.raise }]}>
-              <Icon name="home" />
+        {offer!.batch ? (
+          <Card style={{ gap: 0, paddingVertical: 4 }}>
+            {offer!.batch.orders.map((o, n) => (
+              <View
+                key={o.orderId}
+                style={[
+                  styles.stop,
+                  n === offer!.batch!.orders.length - 1 && { borderBottomWidth: 0 },
+                ]}
+              >
+                <View style={styles.tile}>
+                  <Text variant="strong" style={{ color: '#ffffff' }}>
+                    {n + 1}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text variant="strong">{`#${o.reference} · ${o.restaurantName}`}</Text>
+                  <Text variant="small">
+                    {`${o.itemCount} ${o.itemCount === 1 ? 'item' : 'items'} · ${o.collectCents ? `collect ${formatLkr(o.collectCents)}` : 'prepaid'}`}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </Card>
+        ) : (
+          <Card style={{ gap: 0, paddingVertical: 4 }}>
+            <View style={styles.stop}>
+              <View style={[styles.tile, { backgroundColor: colors.raise }]}>
+                <Icon name="home" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text variant="small">Pick up</Text>
+                <Text variant="strong">{offer!.restaurant.name}</Text>
+                <Text variant="small">{offer!.restaurant.address}</Text>
+              </View>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text variant="small">Pick up</Text>
-              <Text variant="strong">{offer!.restaurant.name}</Text>
-              <Text variant="small">{offer!.restaurant.address}</Text>
+            <View style={[styles.stop, { borderBottomWidth: 0 }]}>
+              <View style={styles.tile}>
+                <Icon name="pin" color="#ffffff" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text variant="small">{`Drop off · ${(offer!.dropoffDistanceMeters / 1000).toFixed(1)} km trip`}</Text>
+                <Text variant="strong">{`#${offer!.reference} · ${offer!.itemCount} ${offer!.itemCount === 1 ? 'item' : 'items'}`}</Text>
+                <Text variant="small">Full address shows once you accept.</Text>
+              </View>
             </View>
-          </View>
-          <View style={[styles.stop, { borderBottomWidth: 0 }]}>
-            <View style={styles.tile}>
-              <Icon name="pin" color="#ffffff" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text variant="small">{`Drop off · ${(offer!.dropoffDistanceMeters / 1000).toFixed(1)} km trip`}</Text>
-              <Text variant="strong">{`#${offer!.reference} · ${offer!.itemCount} ${offer!.itemCount === 1 ? 'item' : 'items'}`}</Text>
-              <Text variant="small">Full address shows once you accept.</Text>
-            </View>
-          </View>
-        </Card>
+          </Card>
+        )}
         <View style={styles.stats}>
           <View style={styles.stat}>
             <Text style={styles.statValue}>

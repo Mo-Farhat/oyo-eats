@@ -1,0 +1,2 @@
+ALTER TABLE "notifications" ADD COLUMN "push_ticket_ids" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "notifications" ADD COLUMN "receipt_checked_at" timestamp with time zone;

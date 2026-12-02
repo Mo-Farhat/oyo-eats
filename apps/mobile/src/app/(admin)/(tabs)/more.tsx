@@ -110,6 +110,14 @@ export default function More() {
             href="/reports"
           />
         ) : null}
+        {owner ? (
+          <Row
+            icon="bell"
+            label="Broadcast"
+            hint="Announcements and urgent messages to riders and restaurants"
+            href="/broadcast"
+          />
+        ) : null}
         {owner ? <Row icon="list" label="Audit Log" hint="Who changed what" href="/audit" /> : null}
         {owner ? (
           <Row

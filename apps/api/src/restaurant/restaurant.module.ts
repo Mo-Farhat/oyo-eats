@@ -18,7 +18,8 @@ import { ZodPipe } from '../common/zod.pipe.js';
 import type { Db } from '../db/client.js';
 import { ItemChangesService } from '../orders/item-changes.service.js';
 import { OrdersModule } from '../orders/orders.module.js';
-import { DB } from '../tokens.js';
+import type { FileStorage } from '../storage/storage.js';
+import { DB, STORAGE } from '../tokens.js';
 import { RestaurantInsightsController, RestaurantMenuController } from './menu.controller.js';
 import { RestaurantInsightsService } from './insights.service.js';
 import { RestaurantMenuService } from './menu.service.js';
@@ -116,8 +117,8 @@ export class RestaurantController {
     },
     {
       provide: RestaurantMenuService,
-      inject: [DB],
-      useFactory: (db: Db) => new RestaurantMenuService(db),
+      inject: [DB, STORAGE],
+      useFactory: (db: Db, storage: FileStorage) => new RestaurantMenuService(db, storage),
     },
   ],
 })

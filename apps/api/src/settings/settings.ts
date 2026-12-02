@@ -3,6 +3,7 @@ import type {
   DeliveryFeeSettings,
   RiderCapSettings,
   RiderPaySettings,
+  TemplateOverride,
   TimerSettings,
 } from '@oyo/shared';
 import type { Tx } from '../db/client.js';
@@ -22,6 +23,8 @@ export interface BusinessSettings {
   bankDetails?: BankDetails;
   /** Refunds above this need the owner (ADM-16). Unset: every refund needs the owner. */
   dispatcherRefundCapCents?: number;
+  /** NOT-05: the owner's wording for notifications, by template key. */
+  notificationTemplates: Record<string, TemplateOverride>;
 }
 
 /** Reads all settings in one query. Needs a platform-scope transaction. */
@@ -45,6 +48,10 @@ export async function loadSettings(tx: Tx): Promise<BusinessSettings> {
     codLimitCents: optionalCents('codLimitCents'),
     minimumOrderCents: optionalCents('minimumOrderCents'),
     dispatcherRefundCapCents: optionalCents('dispatcherRefundCapCents'),
+    notificationTemplates:
+      map.get('notificationTemplates') && typeof map.get('notificationTemplates') === 'object'
+        ? (map.get('notificationTemplates') as Record<string, TemplateOverride>)
+        : {},
     bankDetails: isBankDetails(map.get('bankDetails'))
       ? (map.get('bankDetails') as BankDetails)
       : undefined,

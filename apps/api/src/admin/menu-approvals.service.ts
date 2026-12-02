@@ -4,7 +4,9 @@ import type { AuthContext } from '../auth/auth.service.js';
 import { ApiError } from '../common/api-error.js';
 import { PLATFORM, withScope, type Database } from '../db/client.js';
 import { auditLog, menuChangeRequests, menuItems } from '../db/schema.js';
+import { replaceGroups } from '../restaurant/menu-groups.js';
 import { describeRequests } from '../restaurant/menu.service.js';
+import type { MenuGroupsInput } from '@oyo/shared';
 
 /** A15: the owner approves or rejects restaurant menu changes (ADM-12). Approval is instant. */
 export class MenuApprovalsService {
@@ -62,16 +64,21 @@ export class MenuApprovalsService {
           description?: string | null;
           priceCents?: number;
           categoryId?: string;
+          groups?: MenuGroupsInput;
         };
-        await tx
-          .update(menuItems)
-          .set({
-            ...(after.name !== undefined && { name: after.name }),
-            ...(after.description !== undefined && { description: after.description }),
-            ...(after.priceCents !== undefined && { priceCents: after.priceCents }),
-            ...(after.categoryId !== undefined && { categoryId: after.categoryId }),
-          })
-          .where(and(eq(menuItems.id, item.id), eq(menuItems.tenantId, req.tenantId)));
+        if (after.groups) await replaceGroups(tx, req.tenantId, item.id, after.groups);
+        const fields = {
+          ...(after.name !== undefined && { name: after.name }),
+          ...(after.description !== undefined && { description: after.description }),
+          ...(after.priceCents !== undefined && { priceCents: after.priceCents }),
+          ...(after.categoryId !== undefined && { categoryId: after.categoryId }),
+        };
+        // A change to the choice groups alone touches no item field.
+        if (Object.keys(fields).length)
+          await tx
+            .update(menuItems)
+            .set(fields)
+            .where(and(eq(menuItems.id, item.id), eq(menuItems.tenantId, req.tenantId)));
       }
       const now = this.clock();
       const [updated] = await tx

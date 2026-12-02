@@ -18,7 +18,7 @@ import {
 } from '@oyo/shared';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import type { AuthContext } from '../auth/auth.service.js';
+import { requireRecentAuth, type AuthContext } from '../auth/auth.service.js';
 import { ApiError } from '../common/api-error.js';
 import { decrypt } from '../common/crypto.js';
 import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
@@ -437,6 +437,11 @@ export class SupportService {
         const { dispatcherRefundCapCents } = await loadSettings(tx);
         if (needsOwner(input.amountCents, dispatcherRefundCapCents))
           throw new ApiError('refund_over_cap', { capCents: dispatcherRefundCapCents ?? 0 });
+      } else {
+        // SEC-13: a refund above the dispatcher cap needs the owner to have signed in recently.
+        const { dispatcherRefundCapCents } = await loadSettings(tx);
+        if (needsOwner(input.amountCents, dispatcherRefundCapCents))
+          requireRecentAuth(auth, this.clock());
       }
       if (input.attribution === 'rider' && !o.riderId)
         throw new ApiError('invalid_input', { field: 'attribution' });

@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.js';
-import { cashHandovers, orders } from '../db/schema.js';
+import { cashHandovers, offers, orders, riderAdjustments } from '../db/schema.js';
 
 /** Open jobs per rider: assigned and not yet delivered. */
 export async function activeJobs(tx: Tx, riderIds: string[]): Promise<Map<string, number>> {
@@ -19,7 +19,7 @@ export async function activeJobs(tx: Tx, riderIds: string[]): Promise<Map<string
  */
 export async function cashHeld(tx: Tx, riderIds: string[]): Promise<Map<string, number>> {
   if (!riderIds.length) return new Map();
-  const [collected, handed] = await Promise.all([
+  const [collected, handed, recovered] = await Promise.all([
     tx
       .select({
         riderId: orders.riderId,
@@ -36,12 +36,38 @@ export async function cashHeld(tx: Tx, riderIds: string[]): Promise<Map<string, 
       .from(cashHandovers)
       .where(inArray(cashHandovers.riderId, riderIds))
       .groupBy(cashHandovers.riderId),
+    // A shortfall taken from pay settles that cash too.
+    tx
+      .select({
+        riderId: riderAdjustments.riderId,
+        cents: sql<number>`coalesce(sum(${riderAdjustments.amountCents}), 0)::bigint`,
+      })
+      .from(riderAdjustments)
+      .where(
+        and(
+          inArray(riderAdjustments.riderId, riderIds),
+          eq(riderAdjustments.kind, 'cash_shortfall'),
+        ),
+      )
+      .groupBy(riderAdjustments.riderId),
   ]);
   return new Map(
     riderIds.map((id) => [
       id,
       Number(collected.find((c) => c.riderId === id)?.cents ?? 0) -
-        Number(handed.find((h) => h.riderId === id)?.cents ?? 0),
+        Number(handed.find((h) => h.riderId === id)?.cents ?? 0) -
+        Number(recovered.find((r) => r.riderId === id)?.cents ?? 0),
     ]),
   );
+}
+
+/** This offer and, for a batch, its still-pending siblings (locked), answered together. */
+export async function batchOffers(tx: Tx, offer: typeof offers.$inferSelect) {
+  if (!offer.batchId) return [offer];
+  return tx
+    .select()
+    .from(offers)
+    .where(and(eq(offers.batchId, offer.batchId), eq(offers.outcome, 'pending')))
+    .orderBy(offers.id)
+    .for('update');
 }

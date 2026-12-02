@@ -62,6 +62,15 @@ export interface SignInResult {
 }
 
 /** What a valid access token resolves to. Attached to every authenticated request. */
+/** How long a sign-in or re-authentication counts as recent for privileged actions (SEC-13). */
+export const RECENT_AUTH_MS = 10 * 60_000;
+
+/** Throws reauth_required unless the session proved its password within RECENT_AUTH_MS. */
+export function requireRecentAuth(auth: AuthContext, now: Date = new Date()): void {
+  if (!auth.authenticatedAt || now.getTime() - auth.authenticatedAt.getTime() > RECENT_AUTH_MS)
+    throw new ApiError('reauth_required');
+}
+
 export interface AuthContext {
   accountId: string;
   role: Role;
@@ -70,6 +79,8 @@ export interface AuthContext {
   familyId: string;
   deviceId: string | null;
   limited: boolean;
+  /** Last sign-in or re-authentication in this session family (SEC-13). */
+  authenticatedAt: Date | null;
 }
 
 type Account = typeof accounts.$inferSelect;
@@ -457,7 +468,14 @@ export class AuthService {
   private async issueTokens(
     tx: Tx,
     account: Account,
-    opts: { familyId: string; limited: boolean; meta: RequestMeta; now: Date },
+    opts: {
+      familyId: string;
+      limited: boolean;
+      meta: RequestMeta;
+      now: Date;
+      /** Kept from the rotated session on refresh; now for every real sign-in. */
+      authenticatedAt?: Date | null;
+    },
   ): Promise<Tokens> {
     const accessToken = randomToken();
     const refreshToken = randomToken();
@@ -474,6 +492,7 @@ export class AuthService {
       limited: opts.limited,
       ip: opts.meta.ip,
       createdAt: opts.now,
+      authenticatedAt: opts.authenticatedAt === undefined ? opts.now : opts.authenticatedAt,
     });
     return { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt };
   }
@@ -510,6 +529,7 @@ export class AuthService {
             limited: setupSteps(row.account).length > 0,
             meta: { ip: meta.ip, deviceId: row.session.deviceId ?? undefined },
             now,
+            authenticatedAt: row.session.authenticatedAt,
           }),
         };
       }),
@@ -544,7 +564,54 @@ export class AuthService {
       familyId: row.session.familyId,
       deviceId: row.session.deviceId,
       limited: row.session.limited,
+      authenticatedAt: row.session.authenticatedAt,
     };
+  }
+
+  /**
+   * SEC-13: proves the password (and the authenticator code, when enrolled) again, so privileged
+   * actions work for the next few minutes. Wrong answers count toward the lockout like sign-in.
+   */
+  async reauthenticate(
+    ctx: AuthContext,
+    input: { password: string; totpCode?: string },
+    meta: RequestMeta,
+  ): Promise<{ until: string }> {
+    const now = this.clock();
+    const [account] = await withScope(this.db, PLATFORM, (tx) =>
+      tx.select().from(accounts).where(eq(accounts.id, ctx.accountId)),
+    );
+    if (!account?.passwordHash) throw new ApiError('forbidden');
+    if (account.lockedUntil && account.lockedUntil > now)
+      throw new ApiError('account_locked', {
+        retryAfterSeconds: secondsUntil(account.lockedUntil, now),
+      });
+    if (!(await verifyPassword(account.passwordHash, input.password))) {
+      await this.recordLoginFailure(account, meta, now, 'password');
+      throw new ApiError('password_incorrect');
+    }
+    let totpStep: number | null = null;
+    if (account.totpSecretCiphertext) {
+      if (!input.totpCode) throw new ApiError('totp_required');
+      const secret = decrypt(this.keys.encryptionKey, account.totpSecretCiphertext);
+      totpStep = verifyTotp(secret, input.totpCode, now, account.totpLastStep);
+      if (totpStep === null) {
+        await this.recordLoginFailure(account, meta, now, 'totp');
+        throw new ApiError('totp_invalid');
+      }
+    }
+    await withScope(this.db, PLATFORM, async (tx) => {
+      await tx
+        .update(accounts)
+        .set({
+          failedLoginCount: 0,
+          ...(totpStep !== null ? { totpLastStep: totpStep } : {}),
+        })
+        .where(eq(accounts.id, account.id));
+      await tx.update(sessions).set({ authenticatedAt: now }).where(eq(sessions.id, ctx.sessionId));
+      await this.audit(tx, account, 'auth.reauthenticated', meta);
+    });
+    return { until: new Date(now.getTime() + RECENT_AUTH_MS).toISOString() };
   }
 
   async logout(ctx: AuthContext): Promise<void> {

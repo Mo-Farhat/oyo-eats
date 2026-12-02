@@ -41,3 +41,18 @@ describe('riderIneligibility', () => {
     ).toEqual(['offline', 'paused', 'job_cap', 'cash_cap', 'declined']);
   });
 });
+
+describe('batches', () => {
+  it('needs room for every order in the batch', () => {
+    const caps = { maxActiveJobs: 3, cashCapCents: 1_500_000 };
+    const rider = {
+      online: true,
+      paused: false,
+      activeJobs: 1,
+      cashHeldCents: 0,
+      declinedThisOrder: false,
+    };
+    expect(riderIneligibility(rider, caps, 2)).toEqual([]);
+    expect(riderIneligibility(rider, caps, 3)).toEqual(['job_cap']);
+  });
+});

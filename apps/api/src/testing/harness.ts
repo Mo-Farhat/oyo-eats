@@ -44,6 +44,9 @@ export class MemoryStorage implements FileStorage {
   async signedUrl(key: string, ttlSeconds: number) {
     return `memory://${key}?ttl=${ttlSeconds}`;
   }
+  async stableUrl(key: string, until: Date) {
+    return `memory://${key}?until=${until.getTime()}`;
+  }
 }
 
 export interface Harness {
@@ -61,6 +64,17 @@ export interface Harness {
   ): Promise<HttpResult>;
   /** A staff account signed in with a full session (password changed, 2FA enrolled if needed). */
   staff(role: Exclude<Role, 'customer'>, tenantId?: string): Promise<string>;
+  /** The same, with what's needed to sign in again (re-authentication tests). */
+  staffLogin(
+    role: Exclude<Role, 'customer'>,
+    tenantId?: string,
+  ): Promise<{
+    token: string;
+    refreshToken: string;
+    password: string;
+    /** Current authenticator code, when enrolled. */
+    totp: () => string | undefined;
+  }>;
   /** Last SMS text sent to a number. */
   lastSms(phone: string): string | undefined;
   /** Signs a customer in through the real OTP flow and returns the access token. */
@@ -137,7 +151,7 @@ export async function withHarness(
   };
 
   let staffCount = 0;
-  const staff: Harness['staff'] = async (role, tenantId) => {
+  const staffLogin: Harness['staffLogin'] = async (role, tenantId) => {
     const auth = app.get(AuthService);
     const username = `test.${role}.${++staffCount}.${Date.now() % 100000}`;
     const { accountId, temporaryPassword } = await auth.createStaffAccount({
@@ -149,20 +163,36 @@ export async function withHarness(
     await tx.update(accounts).set({ mustChangePassword: false }).where(eq(accounts.id, accountId));
     const meta = { deviceId: `test-device-${staffCount}-0000` };
     let result = await auth.login({ username, password: temporaryPassword }, meta);
+    let secret: Buffer | null = null;
     if (result.setup.includes('enroll_totp')) {
       const ctx = await auth.authenticate(result.tokens.accessToken);
-      const { secret } = await auth.startTotpEnrollment(ctx);
-      result = await auth.confirmTotpEnrollment(
-        ctx,
-        totpAt(base32Decode(secret), timeStep(new Date())),
-        meta,
-      );
+      const started = await auth.startTotpEnrollment(ctx);
+      secret = base32Decode(started.secret);
+      result = await auth.confirmTotpEnrollment(ctx, totpAt(secret, timeStep(new Date())), meta);
     }
-    return result.tokens.accessToken;
+    return {
+      token: result.tokens.accessToken,
+      refreshToken: result.tokens.refreshToken,
+      password: temporaryPassword,
+      // The step after enrolment, since a code can't be used twice.
+      totp: () => (secret ? totpAt(secret, timeStep(new Date()) + 1) : undefined),
+    };
   };
+  const staff: Harness['staff'] = async (role, tenantId) =>
+    (await staffLogin(role, tenantId)).token;
 
   try {
-    await work({ app, http, jobs, storage, upload, staff, lastSms: (p) => sms.get(p), customer });
+    await work({
+      app,
+      http,
+      jobs,
+      storage,
+      upload,
+      staff,
+      staffLogin,
+      lastSms: (p) => sms.get(p),
+      customer,
+    });
   } finally {
     await app.close();
   }

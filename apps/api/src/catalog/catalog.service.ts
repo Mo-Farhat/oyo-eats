@@ -22,6 +22,8 @@ import {
   reviews,
 } from '../db/schema.js';
 import type { Point, Routing } from '../routing/routing.js';
+import { menuPhotoUrls } from '../storage/menu-photos.js';
+import type { FileStorage } from '../storage/storage.js';
 import { loadSettings } from '../settings/settings.js';
 
 type RestaurantRow = typeof restaurants.$inferSelect;
@@ -89,6 +91,7 @@ export class CatalogService {
   constructor(
     private readonly db: Database,
     private readonly routing: Routing,
+    private readonly storage: FileStorage,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -207,12 +210,13 @@ export class CatalogService {
             )
         : [];
 
+      const photos = await menuPhotoUrls(this.storage, items);
       const toItem = (i: (typeof items)[number]): MenuItem => ({
         id: i.id,
         name: i.name,
         description: i.description,
         priceCents: i.priceCents,
-        photoUrl: null, // photo storage comes with menu management (RES-08)
+        photoUrl: photos.get(i.id) ?? null,
         dietaryTags: i.dietaryTags,
         soldOut: i.soldOut,
         groups: groups

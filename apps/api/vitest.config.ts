@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     dir: 'src',
     // Integration tests talk to the remote dev database; round trips add up.
-    testTimeout: 30_000,
+    testTimeout: 90_000,
   },
 });

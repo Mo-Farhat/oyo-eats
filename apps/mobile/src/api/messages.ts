@@ -26,8 +26,11 @@ export function errorMessage(error: unknown): string {
     case 'otp_resend_too_soon':
       return `Wait ${b.retryAfterSeconds ?? 30} seconds before asking for another code.`;
     case 'otp_rate_limited':
-    case 'rate_limited':
       return `Too many attempts. Try again in ${minutes(b.retryAfterSeconds)}.`;
+    case 'rate_limited':
+      return `Too many requests at once. Wait ${b.retryAfterSeconds ?? 60} seconds and try again.`;
+    case 'reauth_required':
+      return 'Confirm your password to do this.';
     case 'invalid_credentials':
       return 'Wrong username or password.';
     case 'account_locked':
@@ -54,6 +57,10 @@ export function errorMessage(error: unknown): string {
       return 'This address is too far from the restaurant for delivery.';
     case 'item_unavailable':
       return 'Something in your cart is no longer available. Remove it and try again.';
+    case 'item_change_pending':
+      return 'The customer is still choosing what to do about an unavailable item. Wait for their answer.';
+    case 'substitute_costs_more':
+      return 'This order is already paid, so the substitute can’t cost more than what it replaces.';
     case 'modifier_invalid':
       return 'Some options for an item need changing. Remove it and add it again.';
     case 'minimum_order':

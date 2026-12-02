@@ -4,6 +4,7 @@ import {
   type DeliverInput,
   type RiderJob,
   type RiderLocationInput,
+  type RiderLocationResponse,
   type RiderOffer,
   type RiderState,
 } from '@oyo/shared';
@@ -28,7 +29,7 @@ import type { JobQueue } from '../jobs/queue.js';
 import { loadSettings } from '../settings/settings.js';
 import { postDelivery, postRiderPay } from '../ledger/ledger.js';
 import { applyOrderEvent } from '../orders/order-events.js';
-import { activeJobs, cashHeld } from './riders.js';
+import { activeJobs, batchOffers, cashHeld } from './riders.js';
 import { DISPATCH_QUEUES } from './dispatch.service.js';
 
 /** The rider's side of a job (RID-02 to RID-08). Every call is the rider's own record only. */
@@ -62,20 +63,6 @@ export class RiderService {
     const now = this.clock();
     return withScope(this.db, PLATFORM, async (tx) => {
       const rider = await this.me(tx, auth);
-      const [pending] = await tx
-        .select({ offer: offers, order: orders, restaurant: restaurants })
-        .from(offers)
-        .innerJoin(orders, eq(orders.id, offers.orderId))
-        .innerJoin(restaurants, eq(restaurants.id, orders.tenantId))
-        .where(
-          and(
-            eq(offers.riderId, auth.accountId),
-            eq(offers.outcome, 'pending'),
-            gt(offers.expiresAt, now),
-          ),
-        )
-        .orderBy(desc(offers.sentAt))
-        .limit(1);
       const jobRows = await tx
         .select({
           order: orders,
@@ -89,7 +76,7 @@ export class RiderService {
         .where(
           and(eq(orders.riderId, auth.accountId), inArray(orders.status, ['active', 'picked_up'])),
         );
-      const ids = [...jobRows.map((j) => j.order.id), ...(pending ? [pending.order.id] : [])];
+      const ids = jobRows.map((j) => j.order.id);
       const [counts, accepted] = ids.length
         ? await Promise.all([
             tx
@@ -115,19 +102,7 @@ export class RiderService {
       const count = (id: string) => counts.find((c) => c.orderId === id)?.n ?? 0;
       const reveal = (c: Buffer | null) => (c ? decrypt(this.encryptionKey, c) : null);
 
-      const offer: RiderOffer | null = pending
-        ? {
-            id: pending.offer.id,
-            orderId: pending.order.id,
-            reference: pending.order.reference,
-            restaurant: { name: pending.restaurant.name, address: pending.restaurant.addressText },
-            dropoffDistanceMeters: pending.order.routeDistanceMeters,
-            itemCount: count(pending.order.id),
-            collectCents: pending.order.paymentMethod === 'cod' ? pending.order.totalCents : 0,
-            payoutCents: pending.offer.payoutCents,
-            expiresAt: pending.offer.expiresAt.toISOString(),
-          }
-        : null;
+      const offer = await this.pendingOffer(tx, auth.accountId, now);
 
       const jobs = jobRows.map(({ order, restaurant, customerName, phone }): RiderJob => {
         const contact = canSeeCustomerContact(auth, order);
@@ -154,6 +129,7 @@ export class RiderService {
           paymentMethod: order.paymentMethod,
           collectCents: order.paymentMethod === 'cod' ? order.totalCents : 0,
           payoutCents: accepted.find((a) => a.orderId === order.id)?.payout ?? 0,
+          batchId: order.batchId,
         };
       });
 
@@ -205,11 +181,15 @@ export class RiderService {
   }
 
   /** A position report (RID-10). Mock locations are kept and flagged for dispatch (SEC-28). */
-  location(auth: AuthContext, input: RiderLocationInput): Promise<void> {
+  /**
+   * A location check-in (RID-10). The reply carries any waiting offer, so the background shift
+   * service can ring it with the phone locked even when a push is slow or missing.
+   */
+  location(auth: AuthContext, input: RiderLocationInput): Promise<RiderLocationResponse> {
     const now = this.clock();
     return withScope(this.db, PLATFORM, async (tx) => {
       const rider = await this.me(tx, auth);
-      if (!rider.online) return;
+      if (!rider.online) return { online: false, offer: null };
       const point = { x: input.lng, y: input.lat };
       await tx
         .update(riders)
@@ -222,7 +202,64 @@ export class RiderService {
         mock: input.mock ?? false,
         recordedAt: now,
       });
+      return { online: true, offer: await this.pendingOffer(tx, auth.accountId, now) };
     });
+  }
+
+  /** The waiting offer, a batch shown as one (its orders answered together). */
+  private async pendingOffer(tx: Tx, riderId: string, now: Date): Promise<RiderOffer | null> {
+    const rows = await tx
+      .select({ offer: offers, order: orders, restaurant: restaurants })
+      .from(offers)
+      .innerJoin(orders, eq(orders.id, offers.orderId))
+      .innerJoin(restaurants, eq(restaurants.id, orders.tenantId))
+      .where(
+        and(eq(offers.riderId, riderId), eq(offers.outcome, 'pending'), gt(offers.expiresAt, now)),
+      )
+      .orderBy(desc(offers.sentAt), offers.id);
+    const first = rows[0];
+    if (!first) return null;
+    const group = first.offer.batchId
+      ? rows.filter((r) => r.offer.batchId === first.offer.batchId)
+      : [first];
+    const counts = await tx
+      .select({
+        orderId: orderItems.orderId,
+        n: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int`,
+      })
+      .from(orderItems)
+      .where(
+        inArray(
+          orderItems.orderId,
+          group.map((g) => g.order.id),
+        ),
+      )
+      .groupBy(orderItems.orderId);
+    const items = (id: string) => counts.find((c) => c.orderId === id)?.n ?? 0;
+    const collect = (o: typeof first.order) => (o.paymentMethod === 'cod' ? o.totalCents : 0);
+    return {
+      id: first.offer.id,
+      orderId: first.order.id,
+      reference: first.order.reference,
+      restaurant: { name: first.restaurant.name, address: first.restaurant.addressText },
+      dropoffDistanceMeters: Math.max(...group.map((g) => g.order.routeDistanceMeters)),
+      itemCount: group.reduce((n, g) => n + items(g.order.id), 0),
+      collectCents: group.reduce((n, g) => n + collect(g.order), 0),
+      payoutCents: group.reduce((n, g) => n + g.offer.payoutCents, 0),
+      expiresAt: first.offer.expiresAt.toISOString(),
+      batch: first.offer.batchId
+        ? {
+            id: first.offer.batchId,
+            orders: group.map((g) => ({
+              orderId: g.order.id,
+              reference: g.order.reference,
+              restaurantName: g.restaurant.name,
+              itemCount: items(g.order.id),
+              collectCents: collect(g.order),
+            })),
+          }
+        : null,
+    };
   }
 
   private async myOffer(tx: Tx, auth: AuthContext, offerId: string) {
@@ -233,18 +270,26 @@ export class RiderService {
     return offer as typeof offer & { orderId: string };
   }
 
-  /** Accept inside the window: the order is now this rider's (RID-03). */
+  /** Accept inside the window: the order (or the whole batch) is now this rider's (RID-03). */
   accept(auth: AuthContext, offerId: string): Promise<void> {
     const now = this.clock();
     return withScope(this.db, PLATFORM, async (tx) => {
       const offer = await this.myOffer(tx, auth, offerId);
       if (offer.expiresAt <= now) throw new ApiError('offer_expired');
-      await tx
-        .update(offers)
-        .set({ outcome: 'accepted', respondedAt: now })
-        .where(eq(offers.id, offerId));
-      await tx.update(orders).set({ riderId: auth.accountId }).where(eq(orders.id, offer.orderId));
-      await applyOrderEvent(tx, offer.orderId, 'offer_accepted', this.actor(auth), { offerId });
+      for (const o of await batchOffers(tx, offer)) {
+        await tx
+          .update(offers)
+          .set({ outcome: 'accepted', respondedAt: now })
+          .where(eq(offers.id, o.id));
+        await tx
+          .update(orders)
+          .set({ riderId: auth.accountId, batchId: o.batchId })
+          .where(eq(orders.id, o.orderId));
+        await applyOrderEvent(tx, o.orderId, 'offer_accepted', this.actor(auth), {
+          offerId: o.id,
+          batchId: o.batchId,
+        });
+      }
       await tx
         .update(riders)
         .set({ consecutiveMisses: 0 })
@@ -256,14 +301,16 @@ export class RiderService {
   decline(auth: AuthContext, offerId: string, reason: string): Promise<void> {
     return withScope(this.db, PLATFORM, async (tx) => {
       const offer = await this.myOffer(tx, auth, offerId);
-      await tx
-        .update(offers)
-        .set({ outcome: 'declined', reason, respondedAt: this.clock() })
-        .where(eq(offers.id, offerId));
-      await applyOrderEvent(tx, offer.orderId, 'offer_declined', this.actor(auth), {
-        offerId,
-        reason,
-      });
+      for (const o of await batchOffers(tx, offer)) {
+        await tx
+          .update(offers)
+          .set({ outcome: 'declined', reason, respondedAt: this.clock() })
+          .where(eq(offers.id, o.id));
+        await applyOrderEvent(tx, o.orderId, 'offer_declined', this.actor(auth), {
+          offerId: o.id,
+          reason,
+        });
+      }
     });
   }
 
@@ -272,17 +319,20 @@ export class RiderService {
     await withScope(this.db, PLATFORM, async (tx) => {
       const [offer] = await tx.select().from(offers).where(eq(offers.id, offerId)).for('update');
       if (!offer?.orderId || offer.outcome !== 'pending') return;
-      await tx
-        .update(offers)
-        .set({ outcome: 'expired', respondedAt: this.clock() })
-        .where(eq(offers.id, offerId));
-      await applyOrderEvent(
-        tx,
-        offer.orderId,
-        'offer_expired',
-        { role: 'system', accountId: null },
-        { offerId },
-      );
+      // A batch expires as one, and counts as one miss.
+      for (const o of await batchOffers(tx, offer)) {
+        await tx
+          .update(offers)
+          .set({ outcome: 'expired', respondedAt: this.clock() })
+          .where(eq(offers.id, o.id));
+        await applyOrderEvent(
+          tx,
+          o.orderId,
+          'offer_expired',
+          { role: 'system', accountId: null },
+          { offerId: o.id },
+        );
+      }
       const [rider] = await tx
         .update(riders)
         .set({ consecutiveMisses: sql`${riders.consecutiveMisses} + 1` })

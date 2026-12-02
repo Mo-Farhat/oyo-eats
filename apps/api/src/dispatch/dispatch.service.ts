@@ -2,8 +2,11 @@ import {
   colomboParts,
   haversineMeters,
   riderIneligibility,
+  planRun,
   riderPayout,
+  runMeters,
   type AssignmentLock,
+  type BatchPreview,
   type CandidateRider,
   type DispatchBoard,
   type DispatchOrder,
@@ -15,6 +18,7 @@ import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
 import {
   accounts,
   assignmentLocks,
+  batches,
   offers,
   orderEvents,
   orderItems,
@@ -25,7 +29,7 @@ import {
 import type { JobQueue } from '../jobs/queue.js';
 import { applyOrderEvent } from '../orders/order-events.js';
 import { loadSettings } from '../settings/settings.js';
-import { activeJobs, cashHeld } from './riders.js';
+import { activeJobs, batchOffers, cashHeld } from './riders.js';
 
 export const DISPATCH_QUEUES = { offerExpire: 'offer.expire' } as const;
 const LOCK_MS = 30_000;
@@ -300,17 +304,174 @@ export class DispatchService {
       if (!offer?.orderId) throw new ApiError('not_found');
       if (offer.outcome !== 'pending')
         throw new ApiError('invalid_transition', { outcome: offer.outcome });
-      await tx
-        .update(offers)
-        .set({ outcome: 'cancelled', respondedAt: this.clock() })
-        .where(eq(offers.id, offerId));
-      await applyOrderEvent(
-        tx,
-        offer.orderId,
-        'offer_cancelled',
-        { role: auth.role, accountId: auth.accountId, deviceId: auth.deviceId },
-        { offerId },
-      );
+      for (const o of await batchOffers(tx, offer)) {
+        await tx
+          .update(offers)
+          .set({ outcome: 'cancelled', respondedAt: this.clock() })
+          .where(eq(offers.id, o.id));
+        await applyOrderEvent(
+          tx,
+          o.orderId,
+          'offer_cancelled',
+          { role: auth.role, accountId: auth.accountId, deviceId: auth.deviceId },
+          { offerId: o.id },
+        );
+      }
     });
+  }
+
+  /** Loads 2-3 orders for a batch; each must be accepted, unassigned and not on offer. */
+  private async batchOrders(tx: Tx, orderIds: string[]) {
+    const rows = await tx
+      .select({ order: orders, restaurant: restaurants })
+      .from(orders)
+      .innerJoin(restaurants, eq(restaurants.id, orders.tenantId))
+      .where(inArray(orders.id, orderIds));
+    for (const id of orderIds) {
+      const row = rows.find((r) => r.order.id === id);
+      if (!row) throw new ApiError('not_found', { orderId: id });
+      if (row.order.status !== 'active' || row.order.deliveryStatus !== 'unassigned')
+        throw new ApiError('invalid_transition', { orderId: id, status: row.order.status });
+    }
+    return orderIds.map((id) => rows.find((r) => r.order.id === id)!);
+  }
+
+  /** A05 (ADM-04): the run's stops, combined payout and the riders who can take all of it. */
+  batchPreview(orderIds: string[]): Promise<BatchPreview> {
+    return withScope(this.db, PLATFORM, async (tx) => {
+      const rows = await this.batchOrders(tx, orderIds);
+      const settings = await loadSettings(tx);
+      const pay = rows.map((r) => riderPayout(r.order.deliveryFeeCents, settings.riderPay));
+      const stops = planRun(
+        rows.map((r) => ({
+          orderId: r.order.id,
+          restaurantId: r.restaurant.id,
+          restaurant: { lat: r.restaurant.location.y, lng: r.restaurant.location.x },
+          customer: { lat: r.order.deliveryLocation.y, lng: r.order.deliveryLocation.x },
+        })),
+      );
+      const ref = (id: string) => rows.find((r) => r.order.id === id)!;
+      // Riders who could take each order, with room for all of them.
+      const perOrder: CandidateRider[][] = [];
+      for (const id of orderIds) perOrder.push(await this.candidates(id));
+      const list = await tx
+        .select({ riderId: riders.accountId })
+        .from(riders)
+        .innerJoin(accounts, eq(accounts.id, riders.accountId))
+        .where(eq(accounts.status, 'active'));
+      const jobs = await activeJobs(
+        tx,
+        list.map((l) => l.riderId),
+      );
+      const cash = await cashHeld(
+        tx,
+        list.map((l) => l.riderId),
+      );
+      const candidates = perOrder[0]!.map((c) => {
+        const reasons = new Set(
+          perOrder.flatMap((p) => p.find((x) => x.id === c.id)?.reasons ?? []),
+        );
+        reasons.delete('job_cap');
+        for (const r of riderIneligibility(
+          {
+            online: c.online,
+            paused: false,
+            activeJobs: jobs.get(c.id) ?? 0,
+            cashHeldCents: cash.get(c.id) ?? 0,
+            declinedThisOrder: false,
+          },
+          settings.riderCaps,
+          orderIds.length,
+        ))
+          if (r === 'job_cap') reasons.add(r);
+        return { ...c, eligible: reasons.size === 0, reasons: [...reasons] };
+      });
+      candidates.sort((a, b) => Number(b.eligible) - Number(a.eligible));
+      return {
+        orders: rows.map((r, i) => ({
+          orderId: r.order.id,
+          reference: r.order.reference,
+          restaurantName: r.restaurant.name,
+          payoutCents: pay[i]!,
+        })),
+        stops: stops.map((s) => ({
+          kind: s.kind,
+          orderId: s.orderId,
+          reference: ref(s.orderId).order.reference,
+          place: s.kind === 'pickup' ? ref(s.orderId).restaurant.name : 'Customer',
+        })),
+        routeMeters: runMeters(stops),
+        payoutCents: pay.reduce((n, p) => n + p, 0),
+        candidates,
+      };
+    });
+  }
+
+  /** Offers 2-3 orders to one rider as one run (ADM-04): one offer per order, one batch id. */
+  async batchOffer(
+    auth: AuthContext,
+    orderIds: string[],
+    riderId: string,
+  ): Promise<{ batchId: string; offerIds: string[]; expiresAt: string }> {
+    const now = this.clock();
+    const preview = await this.batchPreview(orderIds);
+    const candidate = preview.candidates.find((c) => c.id === riderId);
+    if (!candidate) throw new ApiError('not_found', { what: 'rider' });
+    if (!candidate.eligible)
+      throw new ApiError('rider_not_eligible', { reasons: candidate.reasons });
+    const result = await withScope(this.db, PLATFORM, async (tx) => {
+      for (const id of orderIds) await this.takeLock(tx, id, auth, now);
+      // Checked again under the locks.
+      const rows = await this.batchOrders(tx, orderIds);
+      const settings = await loadSettings(tx);
+      const expiresAt = new Date(now.getTime() + settings.timers.offerSeconds * 1000);
+      const [batch] = await tx
+        .insert(batches)
+        .values({ riderId, createdBy: auth.accountId })
+        .returning({ id: batches.id });
+      const offerIds: string[] = [];
+      for (const [i, r] of rows.entries()) {
+        const [offer] = await tx
+          .insert(offers)
+          .values({
+            orderId: r.order.id,
+            batchId: batch!.id,
+            riderId,
+            offeredBy: auth.accountId,
+            payoutCents: riderPayout(r.order.deliveryFeeCents, settings.riderPay),
+            sentAt: now,
+            expiresAt,
+          })
+          .returning({ id: offers.id });
+        offerIds.push(offer!.id);
+        await applyOrderEvent(
+          tx,
+          r.order.id,
+          'offer_sent',
+          { role: auth.role, accountId: auth.accountId, deviceId: auth.deviceId },
+          // The rider is told once, on the first order of the batch.
+          {
+            offerId: offer!.id,
+            riderId,
+            batchId: batch!.id,
+            batchSize: rows.length,
+            batchLead: i === 0,
+          },
+        );
+      }
+      await tx.delete(assignmentLocks).where(inArray(assignmentLocks.orderId, orderIds));
+      return { batchId: batch!.id, offerIds, expiresAt, seconds: settings.timers.offerSeconds };
+    });
+    // One timer: expiring one offer of a batch expires them all.
+    await this.jobs.sendAfter(
+      DISPATCH_QUEUES.offerExpire,
+      { offerId: result.offerIds[0] },
+      result.seconds,
+    );
+    return {
+      batchId: result.batchId,
+      offerIds: result.offerIds,
+      expiresAt: result.expiresAt.toISOString(),
+    };
   }
 }

@@ -2,6 +2,7 @@ import type { RestaurantPayouts, RiderEarnings, SettlementDetail } from '@oyo/sh
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
 import { SettlementsService } from '../admin/settlements.service.js';
+import { adjustmentsFor } from './adjustments.js';
 import { ApiError } from '../common/api-error.js';
 import { PLATFORM, withScope, type Database } from '../db/client.js';
 import { offers, orders, restaurants, settlements } from '../db/schema.js';
@@ -123,6 +124,7 @@ export class PayoutsService {
           deliveredAt: (r.deliveredAt ?? new Date(0)).toISOString(),
         })),
         payouts: await this.listFor('rider', riderId),
+        adjustments: await adjustmentsFor(tx, riderId),
       };
     });
   }

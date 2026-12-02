@@ -31,6 +31,17 @@ export function changeLines(r: MenuChangeRequest): string[] {
       : null,
     a.description !== b.description ? `Description: ${a.description || '(none)'}` : null,
     a.categoryName !== b.categoryName ? `Category: ${b.categoryName} → ${a.categoryName}` : null,
+    ...(r.beforeGroups
+      ? [
+          'Choices change. Now:',
+          ...r.beforeGroups.map((g) => `   ${g.name}: ${g.options.join(', ')}`),
+          'After:',
+          ...r.groups.map(
+            (g) =>
+              `   ${g.name} (${g.required ? 'required' : 'optional'}): ${g.options.join(', ')}`,
+          ),
+        ]
+      : []),
   ].filter((x): x is string => !!x);
 }
 

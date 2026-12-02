@@ -38,6 +38,13 @@ import {
   hoursSchema,
   menuItemInputSchema,
   menuItemUpdateSchema,
+  riderAdjustmentSchema,
+  roleChangeSchema,
+  templateOverridesSchema,
+  type TemplateOverridesInput,
+  broadcastSchema,
+  type BroadcastInput,
+  type RiderAdjustmentInput,
   restaurantInputSchema,
   restaurantStatusSchema,
   restaurantUpdateSchema,
@@ -52,14 +59,16 @@ import {
 } from '@oyo/shared';
 import type { z } from 'zod';
 import type { AuthContext } from '../auth/auth.service.js';
-import { CurrentAuth, RequirePermission } from '../auth/decorators.js';
+import { CurrentAuth, RecentAuth, RequirePermission } from '../auth/decorators.js';
 import { UuidPipe } from '../common/uuid.pipe.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { CONFIG, DB } from '../tokens.js';
+import type { FileStorage } from '../storage/storage.js';
+import { CONFIG, DB, STORAGE } from '../tokens.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { OrdersService } from '../orders/orders.service.js';
+import { BroadcastsService } from './broadcasts.service.js';
 import { AccountsService } from './accounts.service.js';
 import { AdminOrdersService } from './orders.service.js';
 import { AdminRidersService } from './riders.service.js';
@@ -84,6 +93,7 @@ export class AccountsController {
 
   @Post('accounts')
   @RequirePermission('accounts.create_rider')
+  @RecentAuth()
   create(
     @CurrentAuth() auth: AuthContext,
     @Body(new ZodPipe(createAccountSchema)) body: CreateAccountInput,
@@ -119,6 +129,27 @@ export class AccountsController {
     @Body(new ZodPipe(accountStatusSchema)) body: z.infer<typeof accountStatusSchema>,
   ) {
     await this.service.setActive(auth, id, body.active);
+  }
+
+  /** ADM-19: end every session for this login now. */
+  @Post('accounts/:id/sign-out')
+  @HttpCode(204)
+  @RequirePermission('accounts.create_rider')
+  async signOut(@CurrentAuth() auth: AuthContext, @Param('id', UuidPipe) id: string) {
+    await this.service.forceSignOut(auth, id);
+  }
+
+  /** ADM-19: dispatcher to owner or back (owner only, recent sign-in). */
+  @Post('accounts/:id/role')
+  @HttpCode(204)
+  @RequirePermission('staff.manage')
+  @RecentAuth()
+  async role(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id', UuidPipe) id: string,
+    @Body(new ZodPipe(roleChangeSchema)) body: z.infer<typeof roleChangeSchema>,
+  ) {
+    await this.service.changeRole(auth, id, body.role);
   }
 
   @Post('devices/:id/approve')
@@ -287,8 +318,21 @@ export class AdminRidersController {
 
   @Post('handovers/:id/countersign')
   @RequirePermission('cash.write_off')
+  @RecentAuth()
   countersign(@CurrentAuth() auth: AuthContext, @Param('id', UuidPipe) id: string) {
     return this.service.countersign(auth, id);
+  }
+
+  /** A bonus or deduction on the rider's next payout (ADM-14, owner). */
+  @Post('riders/:id/adjustments')
+  @Idempotent()
+  @RequirePermission('settlements.manage')
+  adjust(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id', UuidPipe) id: string,
+    @Body(new ZodPipe(riderAdjustmentSchema)) body: RiderAdjustmentInput,
+  ) {
+    return this.service.adjust(auth, id, body);
   }
 
   @Post('riders/:id/offline')
@@ -396,8 +440,25 @@ export class SettingsController {
     return this.service.get();
   }
 
+  @Get('templates')
+  @RequirePermission('settings.edit')
+  templates() {
+    return this.service.templates();
+  }
+
+  @Put('templates')
+  @RequirePermission('settings.edit')
+  @RecentAuth()
+  setTemplates(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodPipe(templateOverridesSchema)) body: TemplateOverridesInput,
+  ) {
+    return this.service.setTemplates(auth, body);
+  }
+
   @Put()
   @RequirePermission('settings.edit')
+  @RecentAuth()
   update(
     @CurrentAuth() auth: AuthContext,
     @Body(new ZodPipe(adminSettingsSchema)) body: AdminSettings,
@@ -419,6 +480,7 @@ export class RestaurantStaffController {
 
   @Post()
   @RequirePermission('restaurant.staff.manage')
+  @RecentAuth()
   create(
     @CurrentAuth() auth: AuthContext,
     @Body(new ZodPipe(restaurantStaffSchema)) body: z.infer<typeof restaurantStaffSchema>,
@@ -552,10 +614,29 @@ export class ReportsController {
   }
 }
 
+/** A22 (ADM-22): announcements to riders and restaurants. */
+@Controller('admin/broadcasts')
+export class BroadcastsController {
+  constructor(@Inject(BroadcastsService) private readonly service: BroadcastsService) {}
+
+  @Get()
+  @RequirePermission('broadcast.send')
+  list() {
+    return this.service.list();
+  }
+
+  @Post()
+  @RequirePermission('broadcast.send')
+  send(@CurrentAuth() auth: AuthContext, @Body(new ZodPipe(broadcastSchema)) body: BroadcastInput) {
+    return this.service.send(auth, body);
+  }
+}
+
 @Module({
   imports: [OrdersModule],
   controllers: [
     AccountsController,
+    BroadcastsController,
     AdminRestaurantsController,
     AdminOrdersController,
     AdminRidersController,
@@ -568,6 +649,7 @@ export class ReportsController {
     ReportsController,
   ],
   providers: [
+    { provide: BroadcastsService, inject: [DB], useFactory: (db: Db) => new BroadcastsService(db) },
     {
       provide: AccountsService,
       inject: [DB, CONFIG],
@@ -575,8 +657,9 @@ export class ReportsController {
     },
     {
       provide: AdminRestaurantsService,
-      inject: [DB, CONFIG],
-      useFactory: (db: Db, config: Config) => new AdminRestaurantsService(db, config.encryptionKey),
+      inject: [DB, CONFIG, STORAGE],
+      useFactory: (db: Db, config: Config, storage: FileStorage) =>
+        new AdminRestaurantsService(db, config.encryptionKey, storage),
     },
     {
       provide: ReportsService,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CASE_LABELS, CASE_TYPES, needsOwner, refundable } from './support.js';
+import { adjustmentEffect, CASE_LABELS, CASE_TYPES, needsOwner, refundable } from './support.js';
 
 describe('support rules', () => {
   it('refunds at most what was paid, less earlier refunds', () => {
@@ -18,5 +18,13 @@ describe('support rules', () => {
 
   it('has a label for every case type', () => {
     for (const t of CASE_TYPES) expect(CASE_LABELS[t]).toBeTruthy();
+  });
+});
+
+describe('adjustmentEffect', () => {
+  it('adds bonuses and takes deductions and shortfalls away', () => {
+    expect(adjustmentEffect('bonus', 50_000)).toBe(50_000);
+    expect(adjustmentEffect('deduction', 50_000)).toBe(-50_000);
+    expect(adjustmentEffect('cash_shortfall', 20_000)).toBe(-20_000);
   });
 });

@@ -3,12 +3,15 @@
     "name": "Oyo Eats",
     "slug": "oyo-eats",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "lk.oyoeats.app"
+      "bundleIdentifier": "lk.oyoeats.app",
+      "infoPlist": {
+        "UIBackgroundModes": ["location", "remote-notification"]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -34,7 +37,12 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Oyo Eats uses your location to set where your order is delivered and to show restaurants that deliver to you."
+          "locationWhenInUsePermission": "Oyo Eats uses your location to set where your order is delivered and to show restaurants that deliver to you.",
+          "locationAlwaysAndWhenInUsePermission": "Riders: Oyo Eats shares your location with dispatch while you are online, including when the phone is locked, so you get nearby jobs and customers can follow their order. It stops when you go offline.",
+          "locationAlwaysPermission": "Riders: Oyo Eats shares your location with dispatch while you are online, including when the phone is locked. It stops when you go offline.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       [
@@ -49,7 +57,18 @@
       [
         "expo-notifications",
         {
-          "color": "#648402"
+          "color": "#648402",
+          "sounds": [
+            "./assets/sounds/offer.wav",
+            "./assets/sounds/kitchen-bell.wav",
+            "./assets/sounds/chime.wav"
+          ]
+        }
+      ],
+      [
+        "expo-screen-orientation",
+        {
+          "initialOrientation": "DEFAULT"
         }
       ]
     ],

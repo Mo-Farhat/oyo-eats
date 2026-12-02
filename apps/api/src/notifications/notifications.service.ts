@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { orderNotifications, type Audience } from '@oyo/shared';
+import { orderNotifications, pushStyleFor, type Audience } from '@oyo/shared';
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
 import { PLATFORM, withScope, type Database, type Tx } from '../db/client.js';
@@ -69,8 +69,10 @@ export class NotificationsService {
     if (this.running) return { created: 0, pushed: 0 };
     this.running = true;
     try {
-      const created = (await this.expand()) + (await this.escalateUnassigned());
+      const created =
+        (await this.expand()) + (await this.escalateUnassigned()) + (await this.remindKitchens());
       const pushed = await this.push();
+      await this.checkReceipts();
       return { created, pushed };
     } catch (e) {
       this.log.warn(`Notification run failed: ${String(e)}`);
@@ -113,6 +115,7 @@ export class NotificationsService {
   /** Order events not yet notified become notification rows. */
   async expand(limit = 50): Promise<number> {
     return withScope(this.db, PLATFORM, async (tx) => {
+      const overrides = (await loadSettings(tx)).notificationTemplates;
       // Claim a batch: the run row is the lock (order_events itself is append-only). A second
       // server racing for the same event waits on the key, then skips it.
       const claimed = await tx.execute<{ event_id: string }>(sql`
@@ -156,16 +159,19 @@ export class NotificationsService {
                 ),
               )
           ).length > 0;
-        const templates = orderNotifications({
-          type: event.type,
-          reference: order.reference,
-          restaurantName,
-          paymentMethod: order.paymentMethod,
-          riderName: rider?.name ?? null,
-          prepMinutes: order.prepMinutes,
-          payload,
-          prepaid,
-        });
+        const templates = orderNotifications(
+          {
+            type: event.type,
+            reference: order.reference,
+            restaurantName,
+            paymentMethod: order.paymentMethod,
+            riderName: rider?.name ?? null,
+            prepMinutes: order.prepMinutes,
+            payload,
+            prepaid,
+          },
+          overrides,
+        );
         const rows = [];
         for (const t of templates) {
           for (const accountId of await this.recipients(tx, t.audience, order, riderId)) {
@@ -183,6 +189,56 @@ export class NotificationsService {
         created += rows.length;
       }
       return created;
+    });
+  }
+
+  /**
+   * A new order the kitchen hasn't answered after 40% of its response window rings the counter
+   * again (one reminder per order), before the auto-reject.
+   */
+  async remindKitchens(): Promise<number> {
+    return withScope(this.db, PLATFORM, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('notifications:kitchen'))`);
+      const { timers } = await loadSettings(tx);
+      const waiting = await tx.execute<{
+        id: string;
+        tenant_id: string;
+        reference: string;
+        seconds_left: number;
+      }>(sql`
+        select o.id, o.tenant_id, o.reference,
+               greatest(0, ${timers.restaurantResponseSeconds} - extract(epoch from now() - r.at))::int as seconds_left
+        from ${orders} o
+        join lateral (
+          select max(e.occurred_at) as at from ${orderEvents} e
+          where e.order_id = o.id and e.type in ('placed', 'slip_approved', 'payment_confirmed')
+        ) r on r.at is not null
+        where o.status = 'awaiting_restaurant'
+          and r.at <= now() - make_interval(secs => ${Math.round(timers.restaurantResponseSeconds * 0.4)})
+          and not exists (
+            select 1 from ${notifications} n
+            where n.kind = 'restaurant_reminder' and n.data->>'orderId' = o.id::text
+          )
+        limit 20`);
+      const rows = [];
+      for (const o of waiting.rows) {
+        const minutes = Math.max(1, Math.ceil(o.seconds_left / 60));
+        const staff = await tx
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(eq(accounts.tenantId, o.tenant_id), eq(accounts.status, 'active')));
+        for (const s of staff)
+          rows.push({
+            accountId: s.id,
+            kind: 'restaurant_reminder',
+            title: `#${o.reference} is still waiting`,
+            body: `Accept or reject it. It's rejected automatically in ${minutes} min.`,
+            data: { orderId: o.id, audience: 'restaurant' },
+            critical: true,
+          });
+      }
+      if (rows.length) await tx.insert(notifications).values(rows);
+      return rows.length;
     });
   }
 
@@ -270,8 +326,13 @@ export class NotificationsService {
               to: t.token,
               title: n.title,
               body: n.body,
-              data: { ...(n.data as Record<string, unknown>), notificationId: n.id },
+              data: { ...(n.data as Record<string, unknown>), notificationId: n.id, kind: n.kind },
               critical: n.critical,
+              style: pushStyleFor(
+                n.kind,
+                (n.data as { audience?: string } | null)?.audience,
+                n.critical,
+              ),
             },
           })),
       );
@@ -305,12 +366,64 @@ export class NotificationsService {
             pushAttempts: n.pushAttempts + (mine.length ? 1 : 0),
             pushError: ok || !mine.length ? null : (mine[0]!.r.error ?? 'error'),
             sentAt: ok ? now : null,
+            pushTicketIds: n.critical
+              ? mine.map((m) => m.r.ticketId).filter((t): t is string => !!t)
+              : [],
           })
           .where(eq(notifications.id, n.id));
         const dead = mine.filter((m) => m.r.unregistered).map((m) => m.token.id);
         if (dead.length) await tx.delete(pushTokens).where(inArray(pushTokens.id, dead));
       }
       return sent;
+    });
+  }
+
+  /**
+   * NOT-01: 20 s after a critical push, ask Expo whether Google or Apple accepted it. If every
+   * phone's ticket failed, it goes by SMS instead. Receipts not ready yet are asked again; after
+   * 15 minutes the check gives up.
+   */
+  async checkReceipts(): Promise<number> {
+    const receipts = this.sender.receipts?.bind(this.sender);
+    if (!receipts) return 0;
+    return withScope(this.db, PLATFORM, async (tx) => {
+      const due = await tx
+        .select()
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.critical, true),
+            eq(notifications.pushStatus, 'sent'),
+            isNull(notifications.receiptCheckedAt),
+            sql`cardinality(${notifications.pushTicketIds}) > 0`,
+            sql`${notifications.sentAt} <= now() - interval '20 seconds'`,
+          ),
+        )
+        .limit(200)
+        .for('update', { skipLocked: true });
+      if (!due.length) return 0;
+      const answers = await receipts(due.flatMap((n) => n.pushTicketIds));
+      let fellBack = 0;
+      for (const n of due) {
+        const got = n.pushTicketIds.map((id) => answers.get(id));
+        const stale = n.sentAt!.getTime() < Date.now() - 15 * 60_000;
+        if (got.some((r) => r === undefined) && !stale && !got.some((r) => r?.ok)) continue;
+        const delivered = got.some((r) => r?.ok);
+        let status = n.pushStatus;
+        if (!delivered && got.every((r) => r && !r.ok)) {
+          status = (await this.smsFallback(tx, n)) ? 'sms' : 'failed';
+          if (status === 'sms') fellBack++;
+        }
+        await tx
+          .update(notifications)
+          .set({
+            pushStatus: status,
+            receiptCheckedAt: new Date(),
+            pushError: delivered ? null : (got.find((r) => r && !r.ok)?.error ?? n.pushError),
+          })
+          .where(eq(notifications.id, n.id));
+      }
+      return fellBack;
     });
   }
 

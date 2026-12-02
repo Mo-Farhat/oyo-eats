@@ -3,6 +3,7 @@ import type {
   AdminRiderSummary,
   CashHandoverInput,
   CashHandoverRecord,
+  RiderAdjustmentInput,
 } from '@oyo/shared';
 import { and, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { AuthContext } from '../auth/auth.service.js';
@@ -20,6 +21,7 @@ import {
 } from '../db/schema.js';
 import { activeJobs, cashHeld } from '../dispatch/riders.js';
 import { postCashHandover } from '../ledger/ledger.js';
+import { adjustmentsFor, cashOwed, recordAdjustment } from '../payouts/adjustments.js';
 import { loadSettings } from '../settings/settings.js';
 
 const NO_SIGNAL_MS = 2 * 60_000;
@@ -200,7 +202,17 @@ export class AdminRidersService {
         tags: r.tags,
         at: r.createdAt.toISOString(),
       })),
+      adjustments: await adjustmentsFor(tx, id),
+      cashOwedCents: await cashOwed(tx, id),
     };
+  }
+
+  /** A bonus or deduction on the rider's next payout (owner only). */
+  adjust(auth: AuthContext, id: string, input: RiderAdjustmentInput): Promise<AdminRiderDetail> {
+    return withScope(this.db, PLATFORM, async (tx) => {
+      await recordAdjustment(tx, auth, id, input);
+      return this.detail(tx, id);
+    });
   }
 
   private async names(tx: Tx, ids: (string | null)[]) {

@@ -58,7 +58,7 @@ export default function Login() {
           </Text>
         </Text>
         <Text variant="lede">
-          Order from your favourite places in Nawalapitiya and track your rider live.
+          Order from your favourite places in Nawalapitiya and follow every step to your door.
         </Text>
       </View>
       <TextField

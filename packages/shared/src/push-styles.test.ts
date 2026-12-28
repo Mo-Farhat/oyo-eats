@@ -15,7 +15,8 @@ describe('pushStyleFor', () => {
   it('gives every style a channel and a bundled sound', () => {
     for (const s of Object.values(PUSH_STYLES)) {
       expect(s.channelId).toMatch(/^[a-z-]+$/);
-      expect(s.sound).toMatch(/\.wav$/);
+      // Android resource names: lowercase letters, digits and underscores only.
+      expect(s.sound).toMatch(/^[a-z][a-z0-9_]*\.wav$/);
     }
   });
 });

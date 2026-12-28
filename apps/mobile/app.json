@@ -60,7 +60,7 @@
           "color": "#648402",
           "sounds": [
             "./assets/sounds/offer.wav",
-            "./assets/sounds/kitchen-bell.wav",
+            "./assets/sounds/kitchen_bell.wav",
             "./assets/sounds/chime.wav"
           ]
         }

@@ -16,7 +16,7 @@ export const PUSH_STYLES = {
   new_order: {
     channelId: 'new-orders',
     channelName: 'New orders',
-    sound: 'kitchen-bell.wav',
+    sound: 'kitchen_bell.wav',
     categoryId: 'new-order',
   },
   /** Must not be missed, but not an alarm: rider assigned, an item ran out, needs a rider. */

@@ -139,6 +139,10 @@ Taken from the design canvas (`project/ds/oyo-eats/tokens.json`):
 - **Riders**: the job screen maps the current destination (restaurant before pickup, customer after); a batch run maps all stops in order. Turn-by-turn is the Navigate button (opens Google Maps). An in-app route line waits for the Routes API (billing).
 - **Office**: rider positions on the assign map (A04) and live map (A07) stay, internal only.
 
+## Decided 2026-12-28 (client demo)
+
+- A hosted demo for the client runs the real API in demo mode (`DEMO_MODE=on`) on Render's free plan, against its own database (`oyo_demo`). With no SMS provider yet, the sign-in code comes back to the app and shows as a notification; staff roles sign in with one tap. Setup and limits: [DEMO-HOSTING.md](DEMO-HOSTING.md). The real service never runs in demo mode.
+
 ## Open decisions
 
 | # | Decision | Default until decided |

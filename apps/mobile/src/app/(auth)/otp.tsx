@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { ApiRequestError, authApi } from '@/api';
 import { errorMessage } from '@/api/messages';
+import { showDemoCode } from '@/auth/demo';
 import { useSession } from '@/auth/session';
 import { Alert, Button, Card, Checkbox, IconButton, Screen, Spacer, Text } from '@/components';
 import { colors, fonts } from '@/theme/tokens';
@@ -17,7 +18,9 @@ function display(e164: string) {
 
 /** S03: enter the 6-digit code. New numbers also confirm the terms here. */
 export default function Otp() {
-  const params = useLocalSearchParams<{ phone: string; wait?: string }>();
+  const params = useLocalSearchParams<{ phone: string; wait?: string; demoCode?: string }>();
+  // Demo server with notifications off: the code shows here instead.
+  const [demoCode, setDemoCode] = useState(params.demoCode);
   const phone = params.phone;
   const [code, setCode] = useState('');
   const [needsTerms, setNeedsTerms] = useState(false);
@@ -46,7 +49,8 @@ export default function Otp() {
 
   const resend = useMutation({
     mutationFn: () => authApi.requestOtp(phone),
-    onSuccess: (r) => {
+    onSuccess: async (r) => {
+      if (r.demoCode) setDemoCode((await showDemoCode(r.demoCode)) ? undefined : r.demoCode);
       setWait(r.resendAfterSeconds);
       setCode('');
       verify.reset();
@@ -135,6 +139,12 @@ export default function Otp() {
       </View>
 
       {error ? <Alert tone="danger" message={error} /> : null}
+      {demoCode ? (
+        <Alert
+          tone="info"
+          message={`Demo: no SMS is sent and notifications are off, so here is your code: ${demoCode}`}
+        />
+      ) : null}
 
       {needsTerms ? (
         <Card tone="green">

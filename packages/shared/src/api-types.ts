@@ -28,6 +28,19 @@ export interface SignInResponse {
   setup: SetupStep[];
 }
 
+/** A code was sent. On a demo server (no SMS) the code comes back for the app to show. */
+export interface OtpRequestResponse {
+  resendAfterSeconds: number;
+  demoCode?: string;
+}
+
+/** A one-tap sign-in offered by a demo server, so one phone can play every role. */
+export interface DemoLogin {
+  username: string;
+  role: Role;
+  displayName: string;
+}
+
 export interface MeResponse {
   accountId: string;
   role: Role;

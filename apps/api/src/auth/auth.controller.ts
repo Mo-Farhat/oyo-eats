@@ -5,6 +5,8 @@ import {
   reauthSchema,
   type ReauthInput,
   confirmTotpSchema,
+  demoLoginSchema,
+  type DemoLoginInput,
   refreshSchema,
   requestOtpSchema,
   staffLoginSchema,
@@ -53,6 +55,20 @@ export class AuthController {
   @HttpCode(200)
   login(@Body(new ZodPipe(staffLoginSchema)) body: StaffLoginInput, @Req() req: Request) {
     return this.auth.login(body, meta(req, body.deviceId));
+  }
+
+  /** Demo servers only (404 otherwise): the one-tap sign-ins on the welcome screen. */
+  @Public()
+  @Get('demo')
+  async demoLogins() {
+    return { logins: await this.auth.demoLogins() };
+  }
+
+  @Public()
+  @Post('demo')
+  @HttpCode(200)
+  demoLogin(@Body(new ZodPipe(demoLoginSchema)) body: DemoLoginInput, @Req() req: Request) {
+    return this.auth.demoLogin(body.username, meta(req, body.deviceId));
   }
 
   @Public()

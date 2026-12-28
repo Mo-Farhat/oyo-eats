@@ -24,6 +24,7 @@ The design canvas copy and numbers are placeholders too. Where the design and th
 
 Step-by-step instructions for every account below: [SETUP-PROVIDERS.md](SETUP-PROVIDERS.md).
 
+- [ ] **Render web service for the client demo** (`oyo-eats-demo`, free plan): steps in [DEMO-HOSTING.md](DEMO-HOSTING.md). The demo app build points at it.
 - [ ] **Apple Developer and Google Play organisation accounts.** Both need a D-U-N-S number (1–2 weeks). Needed before the first store build. 
 - [ ] **Google Cloud project with Maps SDK (Android, iOS) and Routes API keys** (NFR-14). Maps app keys are in; **billing must be turned on in Google Cloud** (owner's card, budget alert) before the Routes API or the in-app maps answer, so maps work waits on that. Server key → `GOOGLE_ROUTES_API_KEY` in `apps/api/.env`; app keys → `apps/mobile/.env` (see `apps/mobile/.env.example`). Until then: a grey map panel and straight-line distance x 1.3 for fees.
 - [ ] **SMS provider** (Notify.lk, Text.lk or Dialog, plus a fallback). Codes print in the API log in development; production refuses to start without one.

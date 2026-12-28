@@ -16,3 +16,13 @@ export class ConsoleSmsSender implements SmsSender {
     console.log(`[sms:dev] to ${phoneE164}: ${text}`);
   }
 }
+
+/**
+ * Demo servers (DEMO_MODE=on): nothing is sent. Customer sign-in codes go back to the app instead
+ * (AuthService); other texts (SMS fallback for missed pushes) are dropped with a log line.
+ */
+export class DemoSmsSender implements SmsSender {
+  async send(phoneE164: string, text: string): Promise<void> {
+    console.log(`[sms:demo] not sent to …${phoneE164.slice(-3)} (${text.length} characters)`);
+  }
+}

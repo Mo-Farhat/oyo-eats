@@ -51,5 +51,6 @@ export function testConfig(): Config {
     trustProxy: 0,
     publicUrl: 'http://test.invalid',
     uploadDir: '',
+    demo: false,
   };
 }

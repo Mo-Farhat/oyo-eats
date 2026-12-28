@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { customerApi } from '@/api';
 import { errorMessage } from '@/api/messages';
 import { Alert, Button, IconButton, Screen, Text, TextField } from '@/components';
+import { showDemoCode } from '@/auth/demo';
 
 /** Verified phone change (CUS-18): a code goes to the new number; it switches once confirmed. */
 export default function ChangePhone() {
@@ -17,7 +18,11 @@ export default function ChangePhone() {
 
   const request = useMutation({
     mutationFn: (e164: string) => customerApi.requestPhoneChange(e164),
-    onSuccess: (_, e164) => setSentTo(e164),
+    onSuccess: async (result, e164) => {
+      // Demo server (no SMS): the code arrives as a notification.
+      if (result.demoCode) await showDemoCode(result.demoCode);
+      setSentTo(e164);
+    },
   });
   const verify = useMutation({
     mutationFn: () => customerApi.verifyPhoneChange(sentTo!, code),

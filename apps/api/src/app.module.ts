@@ -24,7 +24,7 @@ import { GoogleRouting } from './routing/google.js';
 import { StraightLineRouting, type Routing } from './routing/routing.js';
 import { NotifyLkSender } from './sms/notifylk.js';
 import { R2Storage } from './storage/r2.js';
-import { ConsoleSmsSender, type SmsSender } from './sms/sms.js';
+import { ConsoleSmsSender, DemoSmsSender, type SmsSender } from './sms/sms.js';
 import { LocalDiskStorage, type FileStorage } from './storage/storage.js';
 import { StorageModule } from './storage/storage.module.js';
 import { CONFIG, ROUTING, SMS, STORAGE } from './tokens.js';
@@ -92,7 +92,9 @@ export class AppModule {
             options.sms ??
             (config.notifyLk
               ? new NotifyLkSender(config.notifyLk)
-              : new ConsoleSmsSender(config.env)),
+              : config.demo
+                ? new DemoSmsSender()
+                : new ConsoleSmsSender(config.env)),
         },
         {
           provide: STORAGE,

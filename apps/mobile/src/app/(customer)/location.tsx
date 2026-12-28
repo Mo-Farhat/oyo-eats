@@ -1,3 +1,4 @@
+import { haversineMeters } from '@oyo/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Location from 'expo-location';
 import { router } from 'expo-router';
@@ -17,6 +18,7 @@ import {
   Text,
   TextField,
 } from '@/components';
+import { useIsDemo } from '@/auth/demo';
 import { PILOT_TOWN } from '@/config';
 import { keys, useAddresses } from '@/customer/queries';
 import { useCustomer } from '@/customer/store';
@@ -36,6 +38,7 @@ export default function LocationScreen() {
   const queryClient = useQueryClient();
   const addresses = useAddresses();
   const selected = useCustomer((s) => s.addressId);
+  const demo = useIsDemo();
   const setAddress = useCustomer((s) => s.setAddress);
 
   const [point, setPoint] = useState<{ lat: number; lng: number } | null>(null);
@@ -61,7 +64,15 @@ export default function LocationScreen() {
         return;
       }
       const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      setPoint({ lat: position.coords.latitude, lng: position.coords.longitude });
+      const here = { lat: position.coords.latitude, lng: position.coords.longitude };
+      // Demo testers are rarely in Nawalapitiya: keep the pin in town so restaurants show.
+      if (demo && haversineMeters(here, PILOT_TOWN) > 20_000) {
+        setLocateError(
+          `You're outside ${PILOT_TOWN.name}. For this demo the pin stays at the town centre so you can still order.`,
+        );
+        return;
+      }
+      setPoint(here);
     } catch {
       setLocateError("Couldn't get your location. Try again outside or near a window.");
     } finally {

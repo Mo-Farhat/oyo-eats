@@ -27,6 +27,8 @@ import { PwnedPasswordsChecker } from './passwords.js';
           { hashKey: config.hashKey, encryptionKey: config.encryptionKey },
           sms,
           new PwnedPasswordsChecker(),
+          undefined,
+          config.demo,
         ),
     },
     { provide: APP_GUARD, useClass: AuthGuard },

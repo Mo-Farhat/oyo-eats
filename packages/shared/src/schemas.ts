@@ -48,6 +48,13 @@ export const staffLoginSchema = z.strictObject({
   totpCode: totpCodeSchema.optional(),
 });
 
+/** Demo servers only: sign in as one of the fixed demo accounts. */
+export const demoLoginSchema = z.strictObject({
+  username: z.string().trim().min(3).max(64),
+  deviceId: deviceIdSchema.optional(),
+});
+export type DemoLoginInput = z.infer<typeof demoLoginSchema>;
+
 export const refreshSchema = z.strictObject({ refreshToken: z.string().min(20).max(200) });
 
 /** The breached-password check runs on the server. */

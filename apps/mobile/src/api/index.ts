@@ -70,6 +70,8 @@ import type {
   StaffLoginInput,
   TokensResponse,
   TotpSetupResponse,
+  OtpRequestResponse,
+  DemoLogin,
 } from '@oyo/shared';
 import { Platform } from 'react-native';
 import { useSession } from '@/auth/session';
@@ -96,7 +98,15 @@ export const authApi = {
   reauth: (input: { password: string; totpCode?: string }) =>
     api.post<{ until: string }>('/auth/reauth', input),
   requestOtp: (phone: string) =>
-    api.post<{ resendAfterSeconds: number }>('/auth/otp/request', { phone }, { auth: false }),
+    api.post<OtpRequestResponse>('/auth/otp/request', { phone }, { auth: false }),
+  /** Demo servers only; 404 elsewhere. */
+  demoLogins: () => api.get<{ logins: DemoLogin[] }>('/auth/demo', { auth: false }),
+  demoLogin: (username: string) =>
+    api.post<SignInResponse>(
+      '/auth/demo',
+      { username, deviceId: useSession.getState().deviceId },
+      { auth: false },
+    ),
   verifyOtp: (input: { phone: string; code: string; acceptTerms?: boolean }) =>
     api.post<SignInResponse>(
       '/auth/otp/verify',
@@ -148,7 +158,7 @@ export const customerApi = {
   profile: () => api.get<ProfileResponse>('/me/profile'),
   updateProfile: (input: ProfileUpdateInput) => api.patch<ProfileResponse>('/me/profile', input),
   requestPhoneChange: (phone: string) =>
-    api.post<{ resendAfterSeconds: number }>('/me/phone/request', { phone }),
+    api.post<OtpRequestResponse>('/me/phone/request', { phone }),
   verifyPhoneChange: (phone: string, code: string) =>
     api.post<void>('/me/phone/verify', { phone, code }),
   deleteAccount: () => api.delete<void>('/me'),

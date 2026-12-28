@@ -101,6 +101,8 @@ export class AuthService {
     private readonly sms: SmsSender,
     private readonly breached: BreachedPasswordChecker,
     private readonly clock: () => Date = () => new Date(),
+    /** Demo server (config.demo): OTPs come back in the response; demo.* one-tap sign-in. */
+    private readonly demo = false,
   ) {}
 
   phoneHash(phoneE164: string): string {
@@ -113,7 +115,10 @@ export class AuthService {
 
   // Customer phone OTP (CUS-01, SEC-01)
 
-  async requestOtp(phoneE164: string, meta: RequestMeta): Promise<{ resendAfterSeconds: number }> {
+  async requestOtp(
+    phoneE164: string,
+    meta: RequestMeta,
+  ): Promise<{ resendAfterSeconds: number; demoCode?: string }> {
     const now = this.clock();
     const phoneHash = this.phoneHash(phoneE164);
     const code = randomOtp();
@@ -170,6 +175,8 @@ export class AuthService {
     );
 
     await this.sms.send(phoneE164, `Your Oyo Eats code is ${code}. It expires in 5 minutes.`);
+    // A demo server has no SMS: the app shows the code as a notification instead.
+    if (this.demo) return { resendAfterSeconds: OTP_RESEND_AFTER / 1000, demoCode: code };
     return { resendAfterSeconds: OTP_RESEND_AFTER / 1000 };
   }
 
@@ -378,6 +385,57 @@ export class AuthService {
         return { ok: await this.signIn(tx, fresh!, meta, now) };
       }),
     );
+  }
+
+  // Demo servers only (config.demo): one-tap sign-in as the fixed demo.* accounts that
+  // `npm run demo:setup` creates, so one phone can play every role. No password, authenticator
+  // or device approval, and privileged actions don't ask for the password again.
+
+  async demoLogins(): Promise<{ username: string; role: Role; displayName: string }[]> {
+    if (!this.demo) throw new ApiError('not_found');
+    const rows = await withScope(this.db, PLATFORM, (tx) =>
+      tx
+        .select({
+          username: accounts.username,
+          role: accounts.role,
+          displayName: accounts.displayName,
+        })
+        .from(accounts)
+        .where(and(sql`${accounts.username} like 'demo.%'`, eq(accounts.status, 'active'))),
+    );
+    const order: Role[] = ['restaurant_staff', 'rider', 'dispatcher', 'restaurant_owner', 'owner'];
+    return rows
+      .filter((r): r is typeof r & { username: string } => !!r.username)
+      .sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+  }
+
+  async demoLogin(username: string, meta: RequestMeta): Promise<SignInResult> {
+    if (!this.demo || !username.startsWith('demo.')) throw new ApiError('not_found');
+    const now = this.clock();
+    return withScope(this.db, PLATFORM, async (tx) => {
+      const [account] = await tx.select().from(accounts).where(eq(accounts.username, username));
+      if (!account || account.status !== 'active') throw new ApiError('not_found');
+      await this.audit(tx, account, 'auth.demo_signed_in', meta);
+      const setup = setupSteps(account);
+      return {
+        tokens: await this.issueTokens(tx, account, {
+          familyId: randomUUID(),
+          limited: setup.length > 0,
+          meta,
+          now,
+          // Far ahead, so re-authentication (SEC-13) never asks for a password nobody knows.
+          // Refresh keeps it for the session family.
+          authenticatedAt: new Date(now.getTime() + 365 * 24 * 60 * MINUTE),
+        }),
+        account: {
+          id: account.id,
+          role: account.role,
+          displayName: account.displayName,
+          tenantId: account.tenantId,
+        },
+        setup,
+      };
+    });
   }
 
   private async checkDevice(

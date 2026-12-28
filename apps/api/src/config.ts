@@ -19,6 +19,12 @@ export interface Config {
   notifyLk?: { userId: string; apiKey: string; senderId: string };
   /** Google Routes API key; without it distances are straight-line x 1.3. */
   googleRoutesKey?: string;
+  /**
+   * Demo server (DEMO_MODE=on): no SMS (the OTP is returned to the app, which shows it as a
+   * notification), one-tap sign-in for the demo.* accounts, and production may run without R2
+   * and Notify.lk (files go to local disk). Never on the real service.
+   */
+  demo: boolean;
   /** Send push through Expo (on in production, or with EXPO_PUSH=on); otherwise pushes are logged. */
   expoPush?: { accessToken?: string };
 }
@@ -74,6 +80,7 @@ export function loadConfig(): Config {
       senderId: 'NOTIFYLK_SENDER_ID',
     }),
     googleRoutesKey: process.env.GOOGLE_ROUTES_API_KEY || undefined,
+    demo: process.env.DEMO_MODE === 'on',
     expoPush:
       env === 'production' || process.env.EXPO_PUSH === 'on'
         ? { accessToken: process.env.EXPO_ACCESS_TOKEN || undefined }
@@ -81,8 +88,8 @@ export function loadConfig(): Config {
   };
   if (config.env === 'production') {
     const missing = [
-      !config.r2 && 'R2_*',
-      !config.notifyLk && 'NOTIFYLK_*',
+      !config.r2 && !config.demo && 'R2_*',
+      !config.notifyLk && !config.demo && 'NOTIFYLK_*',
       !process.env.PUBLIC_URL && 'PUBLIC_URL',
     ].filter(Boolean);
     if (missing.length)

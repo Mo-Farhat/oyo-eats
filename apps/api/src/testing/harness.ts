@@ -8,6 +8,7 @@ import { sql } from 'drizzle-orm';
 import { AppModule } from '../app.module.js';
 import { ApiErrorFilter } from '../common/api-error.filter.js';
 import type { Tx } from '../db/client.js';
+import type { Config } from '../config.js';
 import { testConfig } from '../db/testing.js';
 import { RecordingJobQueue } from '../jobs/queue.js';
 import { AuthService } from '../auth/auth.service.js';
@@ -84,22 +85,25 @@ export interface Harness {
 export async function withHarness(
   tx: Tx,
   work: (h: Harness) => Promise<void>,
-  options: Type[] | { imports?: Type[]; push?: PushSender } = [],
+  options: Type[] | { imports?: Type[]; push?: PushSender; config?: Partial<Config> } = [],
 ) {
-  const { imports = [], push } = Array.isArray(options) ? { imports: options } : options;
+  const { imports = [], push, config } = Array.isArray(options) ? { imports: options } : options;
   const sms = new Map<string, string>();
   const jobs = new RecordingJobQueue();
   const storage = new MemoryStorage();
   const app = await NestFactory.create(
-    AppModule.forRoot(testConfig(), {
-      db: tx,
-      jobs: false,
-      recorder: jobs,
-      sms: { send: async (phone, text) => void sms.set(phone, text) },
-      storage,
-      imports,
-      push: push ?? { send: async (m) => m.map(() => ({ ok: true })) },
-    }),
+    AppModule.forRoot(
+      { ...testConfig(), ...config },
+      {
+        db: tx,
+        jobs: false,
+        recorder: jobs,
+        sms: { send: async (phone, text) => void sms.set(phone, text) },
+        storage,
+        imports,
+        push: push ?? { send: async (m) => m.map(() => ({ ok: true })) },
+      },
+    ),
     // TEST_LOG=1 prints server errors behind a 500.
     { logger: process.env.TEST_LOG ? ['error'] : false, abortOnError: false },
   );

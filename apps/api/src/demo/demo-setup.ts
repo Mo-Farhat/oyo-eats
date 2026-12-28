@@ -265,7 +265,8 @@ async function main() {
     await pool.end();
   }
 
-  const dir = join(process.cwd(), '.demo');
+  // DEMO_DIR keeps a hosted demo database's logins apart from the local ones.
+  const dir = join(process.cwd(), process.env.DEMO_DIR ?? '.demo');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'logins.json'), JSON.stringify(out, null, 2));
   const rows = out

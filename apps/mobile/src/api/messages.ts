@@ -13,6 +13,8 @@ export function errorMessage(error: unknown): string {
   switch (error.code) {
     case 'network_error':
       return "Can't reach Oyo Eats. Check your connection and try again.";
+    case 'server_unavailable':
+      return "Oyo Eats isn't answering right now. Try again in a minute.";
     case 'validation_failed':
       return b.issues?.[0]?.message ?? 'Please check what you entered.';
     case 'otp_invalid':

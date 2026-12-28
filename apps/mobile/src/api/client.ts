@@ -99,6 +99,9 @@ export function createApiClient(deps: ApiClientDeps) {
     // Exports (CSV) come back as text.
     const type = res.headers.get('content-type') ?? '';
     if (res.ok && type && !type.includes('json')) return (await res.text()) as T;
+    // Not the API answering (a proxy error page, or the server down or waking up).
+    if (!res.ok && !type.includes('json'))
+      throw new ApiRequestError(res.status, { error: 'server_unavailable' });
     const body = (await res.json().catch(() => ({ error: 'bad_response' }))) as unknown;
     if (!res.ok) throw new ApiRequestError(res.status, body as ApiErrorBody);
     return body as T;

@@ -1,12 +1,5 @@
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/theme/tokens';
 
@@ -32,11 +25,10 @@ export function Sheet({
       animationType="slide"
       onRequestClose={onClose}
       statusBarTranslucent
+      navigationBarTranslucent
     >
-      <KeyboardAvoidingView
-        style={styles.fill}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      {/* Lifts the sheet above the keyboard on both platforms. */}
+      <KeyboardAvoidingView style={styles.fill} behavior="padding">
         <Pressable
           style={styles.scrim}
           onPress={onClose}
@@ -51,9 +43,13 @@ export function Sheet({
           ]}
         >
           <View style={styles.grab} />
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <KeyboardAwareScrollView
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+            bottomOffset={16}
+          >
             {children}
-          </ScrollView>
+          </KeyboardAwareScrollView>
           {footer}
         </View>
       </KeyboardAvoidingView>

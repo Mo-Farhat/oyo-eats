@@ -1,17 +1,14 @@
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  View,
-  type ViewProps,
-} from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { useState } from 'react';
+import { StyleSheet, View, type ViewProps } from 'react-native';
+import { KeyboardAwareScrollView, KeyboardStickyView } from 'react-native-keyboard-controller';
+import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 import { colors } from '@/theme/tokens';
 
 /**
  * A full screen on the page surface. `top` is the header row (back button etc.), `footer` sits
- * under the scrolling body (e.g. the bottom nav). The body scrolls so large text never clips.
+ * under the scrolling body (e.g. the bottom nav). The body scrolls so large text never clips, and
+ * scrolls the focused field above the keyboard (Android draws edge to edge, so the window no
+ * longer resizes for it).
  */
 export function Screen({
   top,
@@ -30,24 +27,31 @@ export function Screen({
   inTabs?: boolean;
 }) {
   const edges: Edge[] = footer || inTabs ? ['top'] : ['top', 'bottom'];
+  const insets = useSafeAreaInsets();
+  // The footer (Send, Save…) rides up with the keyboard, so the field scrolls clear of it too.
+  const [footerHeight, setFooterHeight] = useState(0);
   return (
     <SafeAreaView edges={edges} style={[styles.root, { backgroundColor: background }]}>
-      <KeyboardAvoidingView
+      {top ? <View style={styles.top}>{top}</View> : null}
+      <KeyboardAwareScrollView
         style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        contentContainerStyle={[styles.body, !top && styles.noTop, bodyStyle]}
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={KEYBOARD_GAP + (footer ? footerHeight : 0)}
       >
-        {top ? <View style={styles.top}>{top}</View> : null}
-        <ScrollView
-          contentContainerStyle={[styles.body, !top && styles.noTop, bodyStyle]}
-          keyboardShouldPersistTaps="handled"
-        >
-          {children}
-        </ScrollView>
-        {footer}
-      </KeyboardAvoidingView>
+        {children}
+      </KeyboardAwareScrollView>
+      {footer ? (
+        <KeyboardStickyView offset={{ opened: insets.bottom }}>
+          <View onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)}>{footer}</View>
+        </KeyboardStickyView>
+      ) : null}
     </SafeAreaView>
   );
 }
+
+/** Space kept between the focused field and the top of the keyboard. */
+const KEYBOARD_GAP = 32;
 
 /** Pushes what follows to the bottom of a Screen body. */
 export function Spacer() {

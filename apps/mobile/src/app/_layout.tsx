@@ -24,6 +24,7 @@ import { ReauthSheet } from '@/auth/ReauthSheet';
 // Defines the rider shift task at startup, so the system can run it with the app closed.
 import '@/rider/shift';
 import { colors } from '@/theme/tokens';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -67,33 +68,35 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>
-        <StatusBar style="light" />
-        {face ? <LiveUpdates key={session!.account.id} /> : null}
-        {face ? <PushSetup key={`push-${session!.account.id}`} face={face} /> : null}
-        {face === 'admin' || face === 'restaurant' ? <ReauthSheet /> : null}
-        <Stack
-          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.page } }}
-        >
-          <Stack.Screen name="index" />
-          <Stack.Protected guard={!signedIn}>
-            <Stack.Screen name="(auth)" />
-          </Stack.Protected>
-          <Stack.Protected guard={needsSetup}>
-            <Stack.Screen name="(setup)" />
-          </Stack.Protected>
-          <Stack.Protected guard={face === 'customer'}>
-            <Stack.Screen name="(customer)" />
-          </Stack.Protected>
-          <Stack.Protected guard={face === 'rider'}>
-            <Stack.Screen name="(rider)" />
-          </Stack.Protected>
-          <Stack.Protected guard={face === 'restaurant'}>
-            <Stack.Screen name="(restaurant)" />
-          </Stack.Protected>
-          <Stack.Protected guard={face === 'admin'}>
-            <Stack.Screen name="(admin)" />
-          </Stack.Protected>
-        </Stack>
+        <KeyboardProvider>
+          <StatusBar style="light" />
+          {face ? <LiveUpdates key={session!.account.id} /> : null}
+          {face ? <PushSetup key={`push-${session!.account.id}`} face={face} /> : null}
+          {face === 'admin' || face === 'restaurant' ? <ReauthSheet /> : null}
+          <Stack
+            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.page } }}
+          >
+            <Stack.Screen name="index" />
+            <Stack.Protected guard={!signedIn}>
+              <Stack.Screen name="(auth)" />
+            </Stack.Protected>
+            <Stack.Protected guard={needsSetup}>
+              <Stack.Screen name="(setup)" />
+            </Stack.Protected>
+            <Stack.Protected guard={face === 'customer'}>
+              <Stack.Screen name="(customer)" />
+            </Stack.Protected>
+            <Stack.Protected guard={face === 'rider'}>
+              <Stack.Screen name="(rider)" />
+            </Stack.Protected>
+            <Stack.Protected guard={face === 'restaurant'}>
+              <Stack.Screen name="(restaurant)" />
+            </Stack.Protected>
+            <Stack.Protected guard={face === 'admin'}>
+              <Stack.Screen name="(admin)" />
+            </Stack.Protected>
+          </Stack>
+        </KeyboardProvider>
       </SafeAreaProvider>
     </QueryClientProvider>
   );

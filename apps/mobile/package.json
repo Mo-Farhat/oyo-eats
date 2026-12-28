@@ -48,13 +48,13 @@
     "vitest": "^5.0.5"
   },
   "scripts": {
-    "start": "expo start",
+    "start": "node init && expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "dev": "expo start",
+    "dev": "node init && expo start",
     "test": "vitest run --passWithNoTests",
     "eas-build-post-install": "cd ../.. && npm run build -w @oyo/shared"
   },

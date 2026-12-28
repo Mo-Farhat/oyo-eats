@@ -348,6 +348,12 @@ export class AuthService {
     }
     if (account.status !== 'active') throw new ApiError('account_disabled');
 
+    // On a demo server the demo.* logins are shared by everyone trying the app, on any phone:
+    // the password is enough, like one-tap sign-in (no authenticator, no device approval).
+    if (this.isDemoAccount(account)) {
+      return withScope(this.db, PLATFORM, (tx) => this.demoSignIn(tx, account, meta, now));
+    }
+
     // TOTP before device binding, so a leaked password alone can't create pending devices.
     let totpStep: number | null = null;
     if (account.totpSecretCiphertext) {
@@ -389,7 +395,8 @@ export class AuthService {
 
   // Demo servers only (config.demo): one-tap sign-in as the fixed demo.* accounts that
   // `npm run demo:setup` creates, so one phone can play every role. No password, authenticator
-  // or device approval, and privileged actions don't ask for the password again.
+  // or device approval, and privileged actions don't ask for the password again. Typed sign-in
+  // (login above) treats demo.* accounts the same once the password checks out.
 
   async demoLogins(): Promise<{ username: string; role: Role; displayName: string }[]> {
     if (!this.demo) throw new ApiError('not_found');
@@ -415,27 +422,40 @@ export class AuthService {
     return withScope(this.db, PLATFORM, async (tx) => {
       const [account] = await tx.select().from(accounts).where(eq(accounts.username, username));
       if (!account || account.status !== 'active') throw new ApiError('not_found');
-      await this.audit(tx, account, 'auth.demo_signed_in', meta);
-      const setup = setupSteps(account);
-      return {
-        tokens: await this.issueTokens(tx, account, {
-          familyId: randomUUID(),
-          limited: setup.length > 0,
-          meta,
-          now,
-          // Far ahead, so re-authentication (SEC-13) never asks for a password nobody knows.
-          // Refresh keeps it for the session family.
-          authenticatedAt: new Date(now.getTime() + 365 * 24 * 60 * MINUTE),
-        }),
-        account: {
-          id: account.id,
-          role: account.role,
-          displayName: account.displayName,
-          tenantId: account.tenantId,
-        },
-        setup,
-      };
+      return this.demoSignIn(tx, account, meta, now);
     });
+  }
+
+  private isDemoAccount(account: Account): boolean {
+    return this.demo && !!account.username?.startsWith('demo.');
+  }
+
+  private async demoSignIn(
+    tx: Tx,
+    account: Account,
+    meta: RequestMeta,
+    now: Date,
+  ): Promise<SignInResult> {
+    await this.audit(tx, account, 'auth.demo_signed_in', meta);
+    const setup = setupSteps(account);
+    return {
+      tokens: await this.issueTokens(tx, account, {
+        familyId: randomUUID(),
+        limited: setup.length > 0,
+        meta,
+        now,
+        // Far ahead, so re-authentication (SEC-13) never asks for a password nobody knows.
+        // Refresh keeps it for the session family.
+        authenticatedAt: new Date(now.getTime() + 365 * 24 * 60 * MINUTE),
+      }),
+      account: {
+        id: account.id,
+        role: account.role,
+        displayName: account.displayName,
+        tenantId: account.tenantId,
+      },
+      setup,
+    };
   }
 
   private async checkDevice(

@@ -1,8 +1,11 @@
 /*
  * Demo servers (DEMO_MODE=on): the sign-in code comes back to the app instead of by SMS, and the
- * demo.* accounts sign in with one tap. Off everywhere else.
+ * demo.* accounts sign in with one tap, or by password on any phone without an authenticator.
+ * Off everywhere else.
  */
+import { like } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
+import { accounts } from '../db/schema.js';
 import { closeTestDb, inRollback, testDatabaseUrl } from '../db/testing.js';
 import { withHarness } from '../testing/harness.js';
 
@@ -49,6 +52,63 @@ describe.skipIf(!testDatabaseUrl)('demo mode', () => {
             body: { username: 'someone.else' },
           });
           expect(notDemo.status).toBe(404);
+        },
+        { config: { demo: true } },
+      ),
+    ));
+
+  it('lets demo accounts sign in by password on any phone, without an authenticator', () =>
+    inRollback((tx) =>
+      withHarness(
+        tx,
+        async (h) => {
+          // A dispatcher with TOTP enrolled, renamed into the demo.* namespace.
+          const disp = await h.staffLogin('dispatcher');
+          const [dispAccount] = await tx
+            .update(accounts)
+            .set({ username: 'demo.test.pw.disp' })
+            .where(like(accounts.username, 'test.dispatcher.%'))
+            .returning();
+          expect(dispAccount?.totpSecretCiphertext).toBeTruthy();
+          const noCode = await h.http('POST', '/auth/login', {
+            body: { username: 'demo.test.pw.disp', password: disp.password },
+          });
+          expect(noCode.status).toBe(200);
+          expect(noCode.body.setup).toEqual([]);
+
+          // A rider already bound to one phone still signs in on another.
+          const rider = await h.staffLogin('rider');
+          await tx
+            .update(accounts)
+            .set({ username: 'demo.test.pw.rider' })
+            .where(like(accounts.username, 'test.rider.%'));
+          for (const deviceId of ['demo-phone-aaaa-0001', 'demo-phone-bbbb-0002']) {
+            const res = await h.http('POST', '/auth/login', {
+              body: { username: 'demo.test.pw.rider', password: rider.password, deviceId },
+            });
+            expect(res.status).toBe(200);
+          }
+
+          // Wrong passwords still fail.
+          const wrong = await h.http('POST', '/auth/login', {
+            body: { username: 'demo.test.pw.rider', password: 'not-the-password' },
+          });
+          expect(wrong.status).toBe(401);
+
+          // Other accounts keep the normal rules on a demo server.
+          const other = await h.staffLogin('rider');
+          const [otherAccount] = await tx
+            .select()
+            .from(accounts)
+            .where(like(accounts.username, 'test.rider.%'));
+          const pending = await h.http('POST', '/auth/login', {
+            body: {
+              username: otherAccount!.username!,
+              password: other.password,
+              deviceId: 'demo-phone-cccc-0003',
+            },
+          });
+          expect(pending.body.error).toBe('device_pending_approval');
         },
         { config: { demo: true } },
       ),

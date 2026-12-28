@@ -2,7 +2,7 @@ import { PUSH_STYLES } from '@oyo/shared';
 import { useQuery } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { authApi } from '@/api';
+import { authApi, ApiRequestError } from '@/api';
 import { setupNotificationChannels } from '@/push/channels';
 import { colors } from '@/theme/tokens';
 
@@ -15,15 +15,12 @@ import { colors } from '@/theme/tokens';
 export function useDemoLogins() {
   return useQuery({
     queryKey: ['auth', 'demo'],
-    queryFn: async () => {
-      try {
-        return (await authApi.demoLogins()).logins;
-      } catch {
-        return [];
-      }
-    },
+    // A failure (server asleep, or a normal server's 404) isn't cached as "no demo logins",
+    // so the next visit to the welcome screen asks again.
+    queryFn: async () => (await authApi.demoLogins()).logins,
     staleTime: Infinity,
-    retry: false,
+    retry: (count, error) =>
+      !(error instanceof ApiRequestError && error.status === 404) && count < 3,
   });
 }
 

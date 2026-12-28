@@ -11,6 +11,9 @@ What demo mode changes (`apps/api/src/config.ts`, `auth/auth.service.ts`):
 - **One-tap staff sign-in.** The welcome screen lists the `demo.*` accounts (kitchen, rider,
   dispatch, restaurant owner, Oyo admin). No password, authenticator or device approval, and
   privileged actions don't ask for the password again.
+- **Typed staff sign-in for demo accounts.** On **Staff Login**, a `demo.*` username and its
+  password (from `apps/api/.demo/hosted/LOGINS.md`) is enough on any phone: no authenticator
+  code and no device approval. Every other account keeps the normal rules.
 - **Runs without R2 and Notify.lk.** Photos and slips go to the server's disk, which Render's free
   plan wipes on every deploy or restart.
 - The app keeps the delivery pin in Nawalapitiya when the tester's GPS is more than 20 km away, so
